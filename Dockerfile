@@ -12,12 +12,15 @@ ENV NODE_ENV=production
 ENV PORT=7101
 ENV HOSTNAME="0.0.0.0"
 
-# Install LibreOffice Writer (headless) for DOCX → PDF conversion
+# LibreOffice for DOCX → PDF, Tesseract for screenshot laporan armada
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
       libreoffice-writer-nogui \
       fonts-liberation \
-      fonts-dejavu-core && \
+      fonts-dejavu-core \
+      tesseract-ocr \
+      tesseract-ocr-eng \
+      tesseract-ocr-ind && \
     rm -rf /var/lib/apt/lists/*
 
 # Copy standalone server + static assets
