@@ -1215,6 +1215,31 @@ function seedWaGatewayMenuIfMissing() {
   }
 }
 
+/** Menu rekapan armada untuk user yang sudah punya allowlist laporan. */
+function seedFleetMenuIfMissing() {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT id, allowed_menus_json FROM users
+       WHERE allowed_menus_json IS NOT NULL AND trim(allowed_menus_json) != ''`,
+    )
+    .all() as Array<{ id: string; allowed_menus_json: string }>;
+  const update = db.prepare(
+    "UPDATE users SET allowed_menus_json = ? WHERE id = ?",
+  );
+  for (const row of rows) {
+    let menus: unknown;
+    try {
+      menus = JSON.parse(row.allowed_menus_json);
+    } catch {
+      continue;
+    }
+    if (!Array.isArray(menus) || menus.includes("/kpi/rekapan")) continue;
+    if (!menus.includes("/kpi/work-report")) continue;
+    update.run(JSON.stringify([...menus, "/kpi/rekapan"]), row.id);
+  }
+}
+
 let seededConnection: ReturnType<typeof getDb> | null = null;
 
 function ensureDb() {
@@ -1229,6 +1254,7 @@ function ensureDb() {
   seedBrandingMenuIfMissing();
   seedBackupMenuIfMissing();
   seedWaGatewayMenuIfMissing();
+  seedFleetMenuIfMissing();
   seedApprovalChainMenuIfMissing();
   seedPengajuanMenusIfMissing();
   seedAssetCategoriesIfEmpty();

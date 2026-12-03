@@ -1135,6 +1135,32 @@ function createSchema(db: Database.Database) {
     );
   }
 
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS fleet_reports (
+      id TEXT PRIMARY KEY,
+      noted_at TEXT NOT NULL,
+      report_date TEXT NOT NULL DEFAULT '',
+      report_time TEXT NOT NULL DEFAULT '',
+      plate TEXT NOT NULL DEFAULT '',
+      driver TEXT NOT NULL DEFAULT '',
+      vehicle_type TEXT NOT NULL DEFAULT '',
+      km TEXT NOT NULL DEFAULT '',
+      issue TEXT NOT NULL DEFAULT '',
+      schedule TEXT NOT NULL DEFAULT '',
+      note TEXT NOT NULL DEFAULT '',
+      full_text TEXT NOT NULL DEFAULT '',
+      source TEXT NOT NULL DEFAULT '',
+      edited INTEGER NOT NULL DEFAULT 0,
+      created_by TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_fleet_reports_noted
+      ON fleet_reports(noted_at);
+    CREATE INDEX IF NOT EXISTS idx_fleet_reports_plate
+      ON fleet_reports(plate);
+  `);
+
   if (!waNames.has("username")) {
     db.exec("ALTER TABLE kpi_wa_reports ADD COLUMN username TEXT NOT NULL DEFAULT ''");
     try {

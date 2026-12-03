@@ -367,7 +367,7 @@ export const NAV_ENTRIES: NavEntry[] = [
     type: "group",
     group: {
       id: "kpi",
-      label: "SOP & KPI",
+      label: "SOP, KPI & Notulen",
       hint: "Metrik & performa departemen",
       roles: ["admin", "manager", "staff", "it_staff", "assessor"],
       children: [
@@ -442,6 +442,12 @@ export const NAV_ENTRIES: NavEntry[] = [
           hint: "Ringkasan bukti lapor WhatsApp per user per bulan",
           roles: ["admin", "manager", "it_staff"],
         },
+        {
+          href: "/kpi/rekapan",
+          label: "Rekapan Armada",
+          hint: "Laporan harian kendaraan dari teks atau gambar WhatsApp",
+          roles: ["admin", "manager", "staff", "it_staff", "assessor"],
+        },
       ],
     },
   },
@@ -453,6 +459,38 @@ export const NAV_ENTRIES: NavEntry[] = [
       hint: "Referensi data",
       roles: ["admin", "it_staff"],
       children: [
+        {
+          id: "master-kpi",
+          label: "KPI",
+          hint: "Grup MAJU, fungsi, aturan skor, dan template",
+          roles: ["admin", "it_staff"],
+          children: [
+            {
+              href: "/master/maju",
+              label: "Grup MAJU",
+              hint: "Mutu, Andal, Jalin Kerja Sama, Unjuk Kerja",
+              roles: ["admin", "it_staff"],
+            },
+            {
+              href: "/master/kpi-functions",
+              label: "Fungsi KPI",
+              hint: "Bobot & fokus penilaian",
+              roles: ["admin", "it_staff"],
+            },
+            {
+              href: "/master/kpi-score-rules",
+              label: "Aturan Skor KPI",
+              hint: "Indikator, target & skala per dept",
+              roles: ["admin", "it_staff"],
+            },
+            {
+              href: "/master/kpi-score-templates",
+              label: "Template Indikator",
+              hint: "Buat & terapkan template skor KPI",
+              roles: ["admin", "it_staff"],
+            },
+          ],
+        },
         {
           href: "/master/attendance",
           label: "Absensi & Kedisiplinan",
@@ -481,30 +519,6 @@ export const NAV_ENTRIES: NavEntry[] = [
           href: "/master/servers",
           label: "Dokumentasi IT",
           hint: "Server, Aplikasi & Akun",
-          roles: ["admin", "it_staff"],
-        },
-        {
-          href: "/master/maju",
-          label: "Grup MAJU",
-          hint: "Mutu, Andal, Jalin Kerja Sama, Unjuk Kerja",
-          roles: ["admin", "it_staff"],
-        },
-        {
-          href: "/master/kpi-functions",
-          label: "Fungsi KPI",
-          hint: "Bobot & fokus penilaian",
-          roles: ["admin", "it_staff"],
-        },
-        {
-          href: "/master/kpi-score-rules",
-          label: "Aturan Skor KPI",
-          hint: "Indikator, target & skala per dept",
-          roles: ["admin", "it_staff"],
-        },
-        {
-          href: "/master/kpi-score-templates",
-          label: "Template Indikator",
-          hint: "Buat & terapkan template skor KPI",
           roles: ["admin", "it_staff"],
         },
         {

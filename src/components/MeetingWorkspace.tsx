@@ -2622,6 +2622,51 @@ function DiscussedOn({
   );
 }
 
+function StatusSave({
+  status,
+  onSave,
+}: {
+  status: MeetingItemStatus;
+  onSave: (status: MeetingItemStatus) => void | Promise<void>;
+}) {
+  const [next, setNext] = useState(status);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    setNext(status);
+  }, [status]);
+  const dirty = next !== status;
+
+  return (
+    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+      <select
+        value={next}
+        disabled={busy}
+        onChange={(e) => setNext(e.target.value as MeetingItemStatus)}
+        className="rounded-lg border border-line bg-bg-elevated px-2 py-1 text-xs"
+      >
+        {(Object.keys(MEETING_STATUS_LABEL) as MeetingItemStatus[]).map((value) => (
+          <option key={value} value={value}>
+            {MEETING_STATUS_LABEL[value]}
+          </option>
+        ))}
+      </select>
+      {dirty ? (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            void Promise.resolve(onSave(next)).finally(() => setBusy(false));
+          }}
+          className="rounded-lg bg-brand px-2.5 py-1 text-xs font-medium text-white disabled:opacity-60"
+        >
+          {busy ? "Menyimpan..." : "Simpan"}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 function MeetingNoteView({
   meeting,
   departments,
@@ -2769,23 +2814,10 @@ function MeetingNoteView({
                     {item.startDate ? ` · mulai ${formatIsoDateId(item.startDate)}` : ""}
                     {item.dueDate ? ` · selesai ${formatIsoDateId(item.dueDate)}` : ""}
                   </p>
-                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                    <select
-                      value={item.status}
-                      onChange={(e) =>
-                        onStatus(item.id, e.target.value as MeetingItemStatus)
-                      }
-                      className="rounded-lg border border-line bg-bg-elevated px-2 py-1 text-xs"
-                    >
-                      {(Object.keys(MEETING_STATUS_LABEL) as MeetingItemStatus[]).map(
-                        (status) => (
-                          <option key={status} value={status}>
-                            {MEETING_STATUS_LABEL[status]}
-                          </option>
-                        ),
-                      )}
-                    </select>
-                  </div>
+                  <StatusSave
+                    status={item.status}
+                    onSave={(status) => onStatus(item.id, status)}
+                  />
                   </div>
                   <div className="flex shrink-0 flex-wrap items-center gap-2">
                     {focusItemId ? (
