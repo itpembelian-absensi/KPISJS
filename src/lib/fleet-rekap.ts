@@ -578,7 +578,7 @@ const EXPORT_COLUMNS: Array<{ header: string; key: keyof FleetReport | "editedLa
 ];
 
 function exportValue(row: FleetReport, key: (typeof EXPORT_COLUMNS)[number]["key"]): string {
-  if (key === "editedLabel") return row.edited ? "ya" : "";
+  if (key === "editedLabel" || key === "edited") return row.edited ? "ya" : "";
   return row[key] || "";
 }
 
