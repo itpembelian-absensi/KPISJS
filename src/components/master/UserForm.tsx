@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   defaultMenuHrefsForRole,
-  listMenuCatalog,
+  listMenuPermissionTree,
+  type MenuPermissionNode,
 } from "@/lib/auth";
 import {
   ROLE_LABEL,
@@ -17,7 +18,57 @@ import {
 
 type UserRow = Omit<UserAccount, "passwordHash">;
 
-const MENU_CATALOG = listMenuCatalog();
+const MENU_TREE = listMenuPermissionTree();
+
+function MenuTick({
+  node,
+  selected,
+  onToggle,
+  depth,
+}: {
+  node: MenuPermissionNode;
+  selected: string[];
+  onToggle: (hrefs: string[], on: boolean) => void;
+  depth: number;
+}) {
+  const hrefs = node.hrefs;
+  const onCount = hrefs.filter((href) => selected.includes(href)).length;
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (ref.current) {
+      ref.current.indeterminate = onCount > 0 && onCount < hrefs.length;
+    }
+  }, [onCount, hrefs.length]);
+  if (hrefs.length === 0) return null;
+  return (
+    <div className={depth === 0 ? "mt-3" : "mt-1 ml-4"}>
+      <label className="flex items-start gap-2 text-sm">
+        <input
+          ref={ref}
+          type="checkbox"
+          className="mt-0.5"
+          checked={onCount === hrefs.length}
+          onChange={(e) => onToggle(hrefs, e.target.checked)}
+        />
+        <span>
+          <span className={depth === 0 ? "font-medium" : undefined}>
+            {node.label}
+          </span>
+          <span className="block text-[11px] text-ink-muted">{node.hint}</span>
+        </span>
+      </label>
+      {node.children.map((child) => (
+        <MenuTick
+          key={child.key}
+          node={child}
+          selected={selected}
+          onToggle={onToggle}
+          depth={depth + 1}
+        />
+      ))}
+    </div>
+  );
+}
 
 export function UserForm({
   staff,
@@ -127,15 +178,6 @@ export function UserForm({
   }
 
   const roles = Object.keys(ROLE_LABEL) as UserRole[];
-  const menusByGroup = useMemo(() => {
-    const map = new Map<string, typeof MENU_CATALOG>();
-    for (const m of MENU_CATALOG) {
-      const list = map.get(m.group) ?? [];
-      list.push(m);
-      map.set(m.group, list);
-    }
-    return [...map.entries()];
-  }, []);
 
   const showAssessList = role === "manager" || role === "assessor";
   const homeDeptId = useMemo(() => {
@@ -199,8 +241,9 @@ export function UserForm({
           ))}
         </select>
         <p className="mt-1 text-[11px] text-ink-muted">
-          <strong>Penilai</strong> / <strong>Manager</strong> menilai dept
-          sendiri selalu; staf dept lain dipilih di daftar di bawah.
+          {role === "driver"
+            ? "Bawaan sopir hanya Rekapan Armada, untuk dibuka di HP. Centang menu lain bila user ini boleh membukanya."
+            : "Penilai / Manager menilai departemen sendiri; staf departemen lain dipilih di daftar di bawah."}
         </p>
       </label>
       <label className="block text-sm">
@@ -242,60 +285,52 @@ export function UserForm({
       </label>
 
       <div className="rounded-xl border border-line bg-bg-elevated/50 p-3">
-        <label className="flex items-center gap-2 text-sm font-medium">
-          <input
-            type="checkbox"
-            checked={customMenus}
-            onChange={(e) => {
-              const on = e.target.checked;
-              setCustomMenus(on);
-              if (!on) setSelectedMenus(defaultMenuHrefsForRole(role));
-            }}
-          />
-          Atur menu khusus
-        </label>
-        <p className="mt-1 text-[11px] text-ink-muted">
-          Off = menu mengikuti default role. On = pilih menu yang boleh diakses
-          user ini.
-        </p>
-        {customMenus ? (
-          <div className="mt-3 max-h-56 space-y-3 overflow-y-auto pr-1">
-            {menusByGroup.map(([group, menus]) => (
-              <div key={group}>
-                <p className="text-[11px] font-semibold tracking-wide text-ink-muted uppercase">
-                  {group}
-                </p>
-                <div className="mt-1 space-y-1">
-                  {menus.map((m) => (
-                    <label
-                      key={m.href}
-                      className="flex items-start gap-2 text-sm"
-                    >
-                      <input
-                        type="checkbox"
-                        className="mt-0.5"
-                        checked={selectedMenus.includes(m.href)}
-                        onChange={(e) => {
-                          setSelectedMenus((prev) =>
-                            e.target.checked
-                              ? [...prev, m.href]
-                              : prev.filter((h) => h !== m.href),
-                          );
-                        }}
-                      />
-                      <span>
-                        {m.label}
-                        <span className="block text-[11px] text-ink-muted">
-                          {m.href}
-                        </span>
-                      </span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-            ))}
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="text-sm font-medium">Menu yang boleh dibuka</p>
+            <p className="mt-1 text-[11px] text-ink-muted">
+              Centang = user boleh memakai menu itu. Hapus centang = menu tidak
+              muncul dan tidak bisa dibuka, termasuk di HP.
+            </p>
           </div>
-        ) : null}
+          {customMenus ? (
+            <button
+              type="button"
+              className="shrink-0 text-[11px] font-medium text-brand-deep"
+              onClick={() => {
+                setCustomMenus(false);
+                setSelectedMenus(defaultMenuHrefsForRole(role));
+              }}
+            >
+              Ikuti bawaan role
+            </button>
+          ) : (
+            <span className="shrink-0 text-[11px] text-ink-muted">
+              Bawaan role
+            </span>
+          )}
+        </div>
+        <div className="max-h-80 overflow-y-auto pr-1">
+          {MENU_TREE.map((node) => (
+            <MenuTick
+              key={node.key}
+              node={node}
+              selected={selectedMenus}
+              onToggle={(hrefs, on) => {
+                setCustomMenus(true);
+                setSelectedMenus((prev) => {
+                  const next = new Set(prev);
+                  for (const href of hrefs) {
+                    if (on) next.add(href);
+                    else next.delete(href);
+                  }
+                  return [...next];
+                });
+              }}
+              depth={0}
+            />
+          ))}
+        </div>
       </div>
 
       <div className="rounded-xl border border-line bg-bg-elevated/50 p-3">

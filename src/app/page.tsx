@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { TicketRow } from "@/components/TicketRow";
 import {
   formatHours,
@@ -6,7 +7,7 @@ import {
   formatScore,
   StatCard,
 } from "@/components/StatCard";
-import { canViewAllTickets, canViewKpi } from "@/lib/auth";
+import { canViewAllTickets, canViewKpi, homePathForRole } from "@/lib/auth";
 import { computeKpi } from "@/lib/kpi";
 import { requireUser } from "@/lib/session";
 import { listAgents, listTickets, readData } from "@/lib/store";
@@ -16,6 +17,7 @@ export const dynamic = "force-dynamic";
 
 export default async function DashboardPage() {
   const user = await requireUser();
+  if (user.role === "driver") redirect(homePathForRole(user.role));
   const data = readData();
   const agents = listAgents();
   const ownOnly = !canViewAllTickets(user.role);

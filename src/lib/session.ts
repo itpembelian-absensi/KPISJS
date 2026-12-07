@@ -6,6 +6,7 @@ import {
   canAccessSop,
   canManageMaster,
   getSafeRedirect,
+  homePathForRole,
   SESSION_COOKIE,
 } from "./auth";
 import { getUserBySessionToken } from "./store";
@@ -30,19 +31,19 @@ export async function requireUser(
     }
     redirect("/login");
   }
-  if (allowed && !allowed.includes(user.role)) redirect("/");
+  if (allowed && !allowed.includes(user.role)) redirect(homePathForRole(user.role));
   return user;
 }
 
 export async function requireMenu(href: string): Promise<SessionUser> {
   const user = await requireUser();
-  if (!canAccessMenu(user, href)) redirect("/");
+  if (!canAccessMenu(user, href)) redirect(homePathForRole(user.role));
   return user;
 }
 
 export async function requireMasterAccess(): Promise<SessionUser> {
   const user = await requireUser();
-  if (!canManageMaster(user.role)) redirect("/");
+  if (!canManageMaster(user.role)) redirect(homePathForRole(user.role));
   return user;
 }
 
@@ -50,7 +51,7 @@ export async function requireMasterAccess(): Promise<SessionUser> {
 export async function requireSopAccess(): Promise<SessionUser> {
   const user = await requireUser();
   if (!canAccessSop(user.role) || !canAccessMenu(user, "/master/sops")) {
-    redirect("/");
+    redirect(homePathForRole(user.role));
   }
   return user;
 }
@@ -58,6 +59,6 @@ export async function requireSopAccess(): Promise<SessionUser> {
 /** Master + menu spesifik (allowlist per-user) */
 export async function requireMasterMenu(href: string): Promise<SessionUser> {
   const user = await requireMasterAccess();
-  if (!canAccessMenu(user, href)) redirect("/");
+  if (!canAccessMenu(user, href)) redirect(homePathForRole(user.role));
   return user;
 }

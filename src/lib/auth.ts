@@ -49,6 +49,11 @@ export function getSafeRedirect(
 }
 
 
+export function homePathForRole(role: UserRole): string {
+  if (role === "driver") return "/kpi/rekapan";
+  return "/";
+}
+
 export function canManageMaster(role: UserRole): boolean {
   return role === "admin" || role === "it_staff";
 }
@@ -215,6 +220,8 @@ export type NavItem = {
   label: string;
   hint: string;
   roles: UserRole[];
+  /** Pintasan HP. Hak aksesnya sama dengan href, jadi tidak dicentang terpisah. */
+  phoneHome?: boolean;
 };
 
 /** Submenu di dalam group (mis. Report di bawah KPI) */
@@ -256,6 +263,16 @@ export const NAV_ENTRIES: NavEntry[] = [
       label: "Dashboard",
       hint: "Ringkasan antrian & KPI",
       roles: ["admin", "manager", "staff", "it_staff", "assessor"],
+    },
+  },
+  {
+    type: "link",
+    item: {
+      href: "/kpi/rekapan",
+      label: "Rekapan Armada",
+      hint: "Laporan harian kendaraan, untuk dibuka di HP",
+      roles: ["driver"],
+      phoneHome: true,
     },
   },
   {
@@ -636,6 +653,7 @@ export function listMenuCatalog(): Array<{
   const rows: Array<{ href: string; label: string; group: string }> = [];
   for (const entry of NAV_ENTRIES) {
     if (entry.type === "link") {
+      if (entry.item.phoneHome) continue;
       rows.push({
         href: entry.item.href,
         label: entry.item.label,
@@ -673,6 +691,65 @@ export function effectiveMenuHrefs(user: SessionUser): string[] {
   return defaultMenuHrefsForRole(user.role);
 }
 
+export type MenuPermissionNode = {
+  key: string;
+  label: string;
+  hint: string;
+  children: MenuPermissionNode[];
+  hrefs: string[];
+};
+
+function permissionNode(
+  key: string,
+  label: string,
+  hint: string,
+  children: MenuPermissionNode[],
+  href?: string,
+): MenuPermissionNode {
+  const hrefs = [
+    ...(href ? [href] : []),
+    ...children.flatMap((child) => child.hrefs),
+  ];
+  return { key, label, hint, children, hrefs };
+}
+
+/** Pohon menu yang sama dengan sidebar, untuk centang boleh / tidak boleh per user. */
+export function listMenuPermissionTree(): MenuPermissionNode[] {
+  const nodes: MenuPermissionNode[] = [];
+  for (const entry of NAV_ENTRIES) {
+    if (entry.type === "link") {
+      if (entry.item.phoneHome) continue;
+      nodes.push(
+        permissionNode(
+          entry.item.href,
+          entry.item.label,
+          entry.item.hint,
+          [],
+          entry.item.href,
+        ),
+      );
+      continue;
+    }
+    const children = entry.group.children.map((child) => {
+      if (isNavSubGroup(child)) {
+        return permissionNode(
+          child.id,
+          child.label,
+          child.hint,
+          child.children.map((item) =>
+            permissionNode(item.href, item.label, item.hint, [], item.href),
+          ),
+        );
+      }
+      return permissionNode(child.href, child.label, child.hint, [], child.href);
+    });
+    nodes.push(
+      permissionNode(entry.group.id, entry.group.label, entry.group.hint, children),
+    );
+  }
+  return nodes;
+}
+
 function filterNavByAllowList(
   entries: NavEntry[],
   allow: Set<string>,
@@ -702,21 +779,66 @@ function filterNavByAllowList(
   return result;
 }
 
+function dropHref(entries: NavEntry[], href: string): NavEntry[] {
+  const result: NavEntry[] = [];
+  for (const entry of entries) {
+    if (entry.type === "link") {
+      if (entry.item.href !== href) result.push(entry);
+      continue;
+    }
+    const children: NavChild[] = [];
+    for (const child of entry.group.children) {
+      if (isNavSubGroup(child)) {
+        const nested = child.children.filter((item) => item.href !== href);
+        if (nested.length) children.push({ ...child, children: nested });
+      } else if (child.href !== href) {
+        children.push(child);
+      }
+    }
+    if (children.length) {
+      result.push({
+        type: "group",
+        group: { ...entry.group, children },
+      });
+    }
+  }
+  return result;
+}
+
 /** Nav efektif: default role, atau allowlist per-user jika di-set admin */
 export function navForUser(user: SessionUser): NavEntry[] {
   const allow = new Set(effectiveMenuHrefs(user));
   // Mulai dari katalog penuh, filter by allow — agar admin bisa menambah menu di luar default role
-  return filterNavByAllowList(NAV_ENTRIES, allow);
+  const entries = filterNavByAllowList(NAV_ENTRIES, allow);
+  if (user.role !== "driver") {
+    return entries.filter((entry) => !(entry.type === "link" && entry.item.phoneHome));
+  }
+  const phone = entries.filter(
+    (entry) => entry.type === "link" && entry.item.phoneHome,
+  );
+  const rest = dropHref(
+    entries.filter((entry) => !(entry.type === "link" && entry.item.phoneHome)),
+    "/kpi/rekapan",
+  );
+  return [...phone, ...rest];
 }
+
+const MENU_HREFS = new Set(flattenNav(NAV_ENTRIES).map((item) => item.href));
 
 export function canAccessMenu(user: SessionUser, href: string): boolean {
   if (href === "/change-password" || href.startsWith("/change-password/")) {
     return true;
   }
   const allow = effectiveMenuHrefs(user);
-  return allow.some(
-    (h) => href === h || (h !== "/" && href.startsWith(`${h}/`)),
-  );
+  if (allow.some((item) => item === href)) return true;
+  return allow.some((item) => {
+    if (item === "/" || !href.startsWith(`${item}/`)) return false;
+    for (const menu of MENU_HREFS) {
+      if (menu === item || !menu.startsWith(`${item}/`)) continue;
+      if (href === menu || href.startsWith(`${menu}/`)) return false;
+    }
+    return true;
+  });
 }
 
 /**
@@ -734,6 +856,7 @@ export function getEffectiveDepartmentScope(
   if (user.role === "staff") {
     return user.departmentId ? [user.departmentId] : [];
   }
+  if (user.role === "driver") return [];
   return "all";
 }
 

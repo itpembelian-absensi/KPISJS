@@ -4,9 +4,12 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { FormEvent, Suspense, useState } from "react";
 import { getSafeRedirect } from "@/lib/auth";
 
-function resolveDestination(params: ReturnType<typeof useSearchParams>): string {
+function resolveDestination(
+  params: ReturnType<typeof useSearchParams>,
+  fallback = "/",
+): string {
   const rawNext = params.get("next");
-  let target = getSafeRedirect(rawNext, "/");
+  let target = getSafeRedirect(rawNext, fallback);
 
   // Jika URL saat ini di /login punya query parameter tambahan di luar 'next'
   // (misalnya efek redirect lama yang menyisakan /login?tab=lapor_wa&next=/kpi/departments)
@@ -40,6 +43,7 @@ function LoginForm({
   const params = useSearchParams();
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -60,7 +64,8 @@ function LoginForm({
       setError(data.error || "Login gagal");
       return;
     }
-    const destination = resolveDestination(params);
+    const home = typeof data.home === "string" ? data.home : "/";
+    const destination = resolveDestination(params, home);
     router.push(destination);
     router.refresh();
   }
@@ -102,19 +107,36 @@ function LoginForm({
               placeholder="username"
             />
           </label>
-          <label className="block text-sm">
-            <span className="text-xs tracking-wide text-ink-muted uppercase">
+          <div className="block text-sm">
+            <label
+              htmlFor="password"
+              className="text-xs tracking-wide text-ink-muted uppercase"
+            >
               Password
-            </span>
-            <input
-              name="password"
-              type="password"
-              required
-              autoComplete="current-password"
-              className="mt-1.5 w-full rounded-xl border border-line bg-bg-elevated px-3 py-2.5 outline-none focus:border-brand"
-              placeholder="••••••••"
-            />
-          </label>
+            </label>
+            <div className="relative mt-1.5">
+              <input
+                id="password"
+                name="password"
+                type={showPassword ? "text" : "password"}
+                required
+                autoComplete="current-password"
+                className="w-full rounded-xl border border-line bg-bg-elevated py-2.5 pr-24 pl-3 outline-none focus:border-brand"
+                placeholder="••••••••"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((open) => !open)}
+                aria-pressed={showPassword}
+                aria-label={
+                  showPassword ? "Sembunyikan password" : "Lihat password"
+                }
+                className="absolute inset-y-1 right-1 rounded-lg px-2.5 text-xs font-semibold text-brand hover:bg-bg"
+              >
+                {showPassword ? "Sembunyi" : "Lihat"}
+              </button>
+            </div>
+          </div>
 
           {error ? <p className="text-sm text-danger">{error}</p> : null}
 

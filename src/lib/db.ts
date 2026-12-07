@@ -241,7 +241,7 @@ function createSchema(db: Database.Database) {
       id TEXT PRIMARY KEY,
       username TEXT NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
-      role TEXT NOT NULL CHECK (role IN ('admin', 'manager', 'staff', 'it_staff', 'assessor')),
+      role TEXT NOT NULL CHECK (role IN ('admin', 'manager', 'staff', 'it_staff', 'assessor', 'driver')),
       staff_id TEXT,
       active INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL,
@@ -825,6 +825,43 @@ function createSchema(db: Database.Database) {
       FROM users;
       DROP TABLE users;
       ALTER TABLE users_mig RENAME TO users;
+      CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
+      PRAGMA foreign_keys = ON;
+    `);
+  }
+
+  const usersSqlNow = db
+    .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'`)
+    .get() as { sql: string } | undefined;
+  if (usersSqlNow?.sql && !usersSqlNow.sql.includes("'driver'")) {
+    db.exec(`
+      PRAGMA foreign_keys = OFF;
+      CREATE TABLE users_driver_mig (
+        id TEXT PRIMARY KEY,
+        username TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('admin', 'manager', 'staff', 'it_staff', 'assessor', 'driver')),
+        staff_id TEXT,
+        active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        allowed_menus_json TEXT,
+        department_scope_json TEXT,
+        assessment_staff_ids_json TEXT,
+        FOREIGN KEY (staff_id) REFERENCES staff(id)
+      );
+      INSERT INTO users_driver_mig (
+        id, username, password_hash, role, staff_id, active,
+        created_at, updated_at, allowed_menus_json, department_scope_json,
+        assessment_staff_ids_json
+      )
+      SELECT
+        id, username, password_hash, role, staff_id, active,
+        created_at, updated_at, allowed_menus_json, department_scope_json,
+        assessment_staff_ids_json
+      FROM users;
+      DROP TABLE users;
+      ALTER TABLE users_driver_mig RENAME TO users;
       CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
       PRAGMA foreign_keys = ON;
     `);

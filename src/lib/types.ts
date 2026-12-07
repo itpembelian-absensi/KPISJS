@@ -30,7 +30,7 @@ export type TicketCategory =
   | "other";
 
 /** Role login aplikasi (4 bagian) */
-export type UserRole = "admin" | "manager" | "staff" | "it_staff" | "assessor";
+export type UserRole = "admin" | "manager" | "staff" | "it_staff" | "assessor" | "driver";
 
 /** Tipe personel di master IT */
 export type ItMemberType = "it_staff" | "it_manager";
@@ -674,6 +674,7 @@ export const ROLE_LABEL: Record<UserRole, string> = {
   staff: "Staf",
   it_staff: "IT Staf",
   assessor: "Penilai",
+  driver: "Sopir",
 };
 
 export const USER_ROLES = Object.keys(ROLE_LABEL) as UserRole[];
