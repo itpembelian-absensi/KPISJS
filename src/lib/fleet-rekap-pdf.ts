@@ -7,7 +7,7 @@ const COLUMNS: Array<{
   value: (row: FleetReport) => string;
 }> = [
   { label: "Tanggal", width: 72, value: (row) => row.reportDate },
-  { label: "Jam", width: 40, value: (row) => row.reportTime },
+  { label: "Waktu laporan", width: 58, value: (row) => row.reportTime },
   { label: "No Pol", width: 68, value: (row) => row.plate },
   { label: "Sopir", width: 70, value: (row) => row.driver },
   { label: "Tipe", width: 64, value: (row) => row.vehicleType },

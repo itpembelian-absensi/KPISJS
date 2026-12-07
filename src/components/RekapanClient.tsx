@@ -337,7 +337,7 @@ export function RekapanClient({ initial }: { initial: FleetSnapshot }) {
                 <tr>
                   <th className="px-2 py-2 font-medium">Waktu</th>
                   <th className="px-2 py-2 font-medium">Tanggal</th>
-                  <th className="px-2 py-2 font-medium">Jam</th>
+                  <th className="px-2 py-2 font-medium">Waktu laporan</th>
                   <th className="px-2 py-2 font-medium">No Pol</th>
                   <th className="px-2 py-2 font-medium">Sopir</th>
                   <th className="px-2 py-2 font-medium">Tipe</th>

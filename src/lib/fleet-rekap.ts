@@ -31,8 +31,8 @@ type FleetRow = {
 const INLINE_LABELS: Array<[string, RegExp]> = [
   ["tanggal", /(?:tgl|tanggal|tol|tgi|tg1|tql)\s*[:\-•.]+/gi],
   ["hari", /hari\s*[:\-•.]+/gi],
-  ["nopol", /(?:no\.?\s*po[li]|nopol)\s*[:\-•.]+/gi],
-  ["sopir", /(?:^|\n)\s*(?:so?pir|supir)(?:\s*[:\-•.]+\s*|\s+)/gi],
+  ["nopol", /(?:no\.?\s*po(?:lisi|[a-z]{1,2})|nopol)\b\s*[:\-•.]*/gi],
+  ["sopir", /(?:(?:^|\n)\s*(?:so?pir|supir)(?:\s*[:\-•.]+\s*|\s+)|(?:so?pir|supir)\s*[:\-•.]+\s*)/gi],
   ["tipe", /tipe(?:\s+kendaraan)?\s*[:\-•.]*/gi],
   ["kendala", /kendala\s*[:\-•.]*/gi],
   ["jadwal", /(?:besok\s+ada\s+)?jadwal\s+kirim(?:\s+ke)?\s*[:\-•.]*/gi],
@@ -40,7 +40,7 @@ const INLINE_LABELS: Array<[string, RegExp]> = [
 
 const FIELD: Record<string, RegExp> = {
   tanggal: /^(?:tgl|tanggal|tol|tgi|tg1|tql)\s*[:\-]?\s*(.+)$/im,
-  nopol: /^(?:no\.?\s*po[li](?:isi)?|nopol)\s*[:\-]?\s*(.+)$/im,
+  nopol: /^(?:no\.?\s*po(?:lisi|[a-z]{1,2})|nopol)\b\s*[:\-•.]?\s*(.+)$/im,
   sopir: /^(?:so?pir|supir)\s*[:\-•.]?\s*(.+)$/im,
   tipe: /^tipe(?:\s+kendaraan)?\s*[:\-]?\s*(.+)$/im,
 };
@@ -107,7 +107,45 @@ function plate(text: string): string {
 
 function normalizePlate(value: string): string {
   value = shortValue(value);
-  return value.replace(/\b(\d{3,4})([a-z]{1,3})\b/gi, "$1 $2");
+  if (!value) return "";
+  const match = /(?:^|[^A-Za-z0-9])([A-Za-z]{1,2}\s*)?(\d{3,4})(?:\s*([A-Za-z]{1,3})\b)?/.exec(
+    ` ${value}`,
+  );
+  if (!match) return value;
+  return [match[1], match[2], match[3]]
+    .filter(Boolean)
+    .map((part) => part.trim())
+    .join(" ");
+}
+
+const MONTH_NAME =
+  "januari|februari|maret|april|mei|juni|juli|agustus|september|oktober|november|desember";
+
+function looseDate(text: string): string {
+  const lineRe = new RegExp(
+    `^(?:\\d{1,2}[.)]\\s*)?(?:\\d{1,2}[/\\-.]\\d{1,2}(?:[/\\-.]\\d{2,4})?|(?:\\d{1,2}\\s+)?(?:${MONTH_NAME}))$`,
+    "i",
+  );
+  for (const line of text.split(/\n/)) {
+    const value = line.trim();
+    if (lineRe.test(value)) return value.replace(/^\d{1,2}[.)]\s*/, "");
+  }
+  return "";
+}
+
+function dropHeaderLines(value: string): string {
+  const header = new RegExp(
+    `^(?:\\d{1,2}[.)]\\s*)?(?:tgl|tanggal|tol|tgi|tg1|tql|hari|hare|no\\.?\\s*po(?:lisi|[a-z]{1,2})|nopol|so?pir|supir|tipe(?:\\s+kendaraan)?)\\b|^(?:\\d{1,2}[.)]\\s*)?(?:\\d{1,2}\\s+)?(?:${MONTH_NAME})$`,
+    "i",
+  );
+  return value
+    .split(/\n/)
+    .filter((line) => {
+      const value = line.trim();
+      if (!value || /^ter$/i.test(value)) return false;
+      return !header.test(value);
+    })
+    .join("\n");
 }
 
 function vehicleType(value: string): string {
@@ -122,16 +160,80 @@ function kmOf(text: string): string {
 }
 
 function isClock(value: string): boolean {
-  return CLOCK_ONLY.test(cleanText(value));
+  const line = cleanText(value);
+  if (CLOCK_ONLY.test(line)) return true;
+  if (/^(?:jam\s*)?(?:[01]?\d|2[0-3])\s*[.: ]\s*[0-9a-z|]{2}$/i.test(line)) return true;
+  if (/^\d{4}$/.test(line)) {
+    const hour = Number(line.slice(0, 2));
+    return hour <= 23 && Number(line.slice(2)) <= 59;
+  }
+  return false;
+}
+
+function formatClock(hour: string | number, minute: string): string {
+  return `${String(Number(hour)).padStart(2, "0")}.${minute}`;
+}
+
+function resolveMinute(token: string): string {
+  const digitOptions: Record<string, string[]> = {
+    "0": ["0"],
+    "1": ["1"],
+    "2": ["2"],
+    "3": ["3"],
+    "4": ["4"],
+    "5": ["5"],
+    "6": ["6"],
+    "7": ["7"],
+    "8": ["8"],
+    "9": ["9"],
+    o: ["0"],
+    i: ["1"],
+    l: ["1"],
+    "|": ["1"],
+    z: ["2"],
+    s: ["5"],
+    g: ["4", "6", "9"],
+    q: ["9"],
+    b: ["6", "8"],
+    a: ["4"],
+  };
+  const chars = token.toLowerCase().split("");
+  let candidates = [""];
+  for (const char of chars) {
+    const options = digitOptions[char];
+    if (!options) return "";
+    candidates = candidates.flatMap((prefix) => options.map((digit) => prefix + digit));
+  }
+  return candidates.find((value) => Number(value) <= 59) || "";
+}
+
+function clocksInLine(line: string): string[] {
+  const found: string[] = [];
+  for (const match of line.matchAll(/(?<!\d)([01]?\d|2[0-3])[.:]([0-5]\d)(?!\d)/g)) {
+    found.push(formatClock(match[1], match[2]));
+  }
+  const spaced = /^(?:jam\s*)?([01]?\d|2[0-3])\s+([0-5]\d)$/i.exec(line);
+  if (spaced) found.push(formatClock(spaced[1], spaced[2]));
+  const glued = /^(\d{4})$/.exec(line);
+  if (glued) {
+    const hour = Number(glued[1].slice(0, 2));
+    const minute = glued[1].slice(2);
+    if (hour <= 23 && Number(minute) <= 59) found.push(formatClock(hour, minute));
+  }
+  const broken = /^(?:jam\s*)?([01]?\d|2[0-3])\s*[.: ]\s*([0-9a-z|]{2})$/i.exec(line);
+  if (broken && Number(broken[1]) <= 23) {
+    const minute = resolveMinute(broken[2]);
+    if (minute) found.push(formatClock(broken[1], minute));
+  }
+  return found;
 }
 
 function reportClock(text: string): string {
-  const found: string[] = [];
-  const pattern = /(?<!\d)([01]?\d|2[0-3])[.:]([0-5]\d)(?!\d)/g;
-  for (const match of text.matchAll(pattern)) {
-    const hour = Number(match[1]);
-    if (hour <= 23) found.push(`${String(hour).padStart(2, "0")}.${match[2]}`);
-  }
+  const found = text
+    .split(/\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .flatMap(clocksInLine);
   return found.length ? found[found.length - 1] : "";
 }
 
@@ -210,7 +312,8 @@ function inlineFields(text: string): Record<string, string> {
   chosen.forEach((item, index) => {
     const stop = index + 1 < chosen.length ? chosen[index + 1][0] : text.length;
     const value = cleanText(text.slice(item[1], stop));
-    if (value && !(item[2] in values)) values[item[2]] = value;
+    const bannerName = item[2] === "sopir" && /^[&]|^(?:kenek|dan)\b/i.test(value);
+    if (value && !bannerName && !(item[2] in values)) values[item[2]] = value;
   });
   return values;
 }
@@ -233,14 +336,14 @@ function parseBlock(text: string, source: string, moment: string): FleetDraft {
   if (found.hari) catatanLines.push(`Hari: ${found.hari}`);
   return {
     notedAt: moment,
-    reportDate: shortValue(found.tanggal || field(text, "tanggal")),
+    reportDate: shortValue(found.tanggal || field(text, "tanggal") || looseDate(text)),
     reportTime: jam,
     plate: normalizePlate(nopol),
     driver: shortValue(found.sopir || field(text, "sopir")),
     vehicleType: vehicleType(found.tipe || field(text, "tipe")),
     km: kmOf(text),
-    issue: asList(stripClock(kendala, jam)),
-    schedule: asList(stripClock(jadwal, jam)),
+    issue: asList(stripClock(dropHeaderLines(kendala), jam)),
+    schedule: asList(stripClock(dropHeaderLines(jadwal), jam)),
     note: [...new Set(catatanLines)].join("\n"),
     fullText: text.trim(),
     source,
@@ -254,8 +357,11 @@ export type FleetDraft = Omit<
 
 function normalizeOcr(text: string): string {
   return text
+    .replace(/^\s*ter\s*[:\-•.]/gim, "Tgl: ")
     .replace(/\b(?:tol|tgi|tg1|tql)\s*[:\-•.]/gi, "Tgl: ")
-    .replace(/\bNo\s*Poi\b/gi, "No Pol");
+    .replace(/\bno\.?\s*po(?:lisi|[a-z]{1,2})\b/gi, "No Pol")
+    .replace(/\bhare\b/gi, "Hari")
+    .replace(/\bdesem\S*/gi, "desember");
 }
 
 export function parseReports(
@@ -401,7 +507,7 @@ function fillBlankFields() {
     .prepare(
       `SELECT * FROM fleet_reports
        WHERE trim(full_text) != ''
-         AND (trim(report_date) = '' OR trim(driver) = '' OR trim(plate) = '')`,
+         AND (trim(report_date) = '' OR trim(driver) = '' OR trim(plate) = '' OR trim(report_time) = '')`,
     )
     .all() as FleetRow[];
   const update = db.prepare(

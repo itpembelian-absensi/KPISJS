@@ -20,7 +20,8 @@ RUN apt-get update && \
       fonts-dejavu-core \
       tesseract-ocr \
       tesseract-ocr-eng \
-      tesseract-ocr-ind && \
+      tesseract-ocr-ind \
+      imagemagick && \
     rm -rf /var/lib/apt/lists/*
 
 # Copy standalone server + static assets
