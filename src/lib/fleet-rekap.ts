@@ -4,7 +4,13 @@ import path from "path";
 import ExcelJS from "exceljs";
 import * as XLSX from "xlsx";
 import { getDb } from "./db";
-import type { FleetReport, FleetSnapshot } from "./fleet-filter";
+import {
+  issueItems,
+  openIssueCount,
+  issueWithStatus,
+  type FleetReport,
+  type FleetSnapshot,
+} from "./fleet-filter";
 
 export type { FleetFilter, FleetReport, FleetSnapshot } from "./fleet-filter";
 
@@ -18,6 +24,7 @@ type FleetRow = {
   vehicle_type: string;
   km: string;
   issue: string;
+  issue_done_json: string;
   schedule: string;
   note: string;
   full_text: string;
@@ -343,6 +350,7 @@ function parseBlock(text: string, source: string, moment: string): FleetDraft {
     vehicleType: vehicleType(found.tipe || field(text, "tipe")),
     km: kmOf(text),
     issue: asList(stripClock(dropHeaderLines(kendala), jam)),
+    issueDone: [],
     schedule: asList(stripClock(dropHeaderLines(jadwal), jam)),
     note: [...new Set(catatanLines)].join("\n"),
     fullText: text.trim(),
@@ -388,6 +396,7 @@ function mapRow(row: FleetRow): FleetReport {
     vehicleType: row.vehicle_type,
     km: row.km,
     issue: row.issue,
+    issueDone: parseDone(row.issue_done_json),
     schedule: row.schedule,
     note: row.note,
     fullText: row.full_text,
@@ -410,7 +419,10 @@ function snapshot(rows: FleetReport[]): FleetSnapshot {
     total: rows.length,
     hariIni: todayRows.length,
     kendaraan: vehicles.size,
-    kendalaHariIni: todayRows.filter((row) => cleanText(row.issue)).length,
+    kendalaHariIni: todayRows.reduce(
+      (sum, row) => sum + openIssueCount(row.issue, row.issueDone),
+      0,
+    ),
   };
 }
 
@@ -624,6 +636,7 @@ export type FleetPatch = {
   issue?: string;
   schedule?: string;
   note?: string;
+  issueDone?: string[];
 };
 
 export function updateFleetReport(id: string, fields: FleetPatch): FleetReport {
@@ -632,6 +645,20 @@ export function updateFleetReport(id: string, fields: FleetPatch): FleetReport {
     .prepare("SELECT * FROM fleet_reports WHERE id = ?")
     .get(id) as FleetRow | undefined;
   if (!current) throw new Error("Laporan tidak ditemukan.");
+  const issue = cleanText(fields.issue ?? current.issue);
+  const touchesContent = (
+    [
+      "reportDate",
+      "reportTime",
+      "plate",
+      "driver",
+      "vehicleType",
+      "km",
+      "issue",
+      "schedule",
+      "note",
+    ] as const
+  ).some((key) => fields[key] !== undefined);
   const next = {
     report_date: cleanText(fields.reportDate ?? current.report_date),
     report_time: cleanText(fields.reportTime ?? current.report_time),
@@ -639,9 +666,13 @@ export function updateFleetReport(id: string, fields: FleetPatch): FleetReport {
     driver: cleanText(fields.driver ?? current.driver),
     vehicle_type: cleanText(fields.vehicleType ?? current.vehicle_type),
     km: cleanText(fields.km ?? current.km),
-    issue: cleanText(fields.issue ?? current.issue),
+    issue,
+    issue_done_json: JSON.stringify(
+      retainDone(issue, fields.issueDone ?? parseDone(current.issue_done_json)),
+    ),
     schedule: cleanText(fields.schedule ?? current.schedule),
     note: cleanText(fields.note ?? current.note),
+    edited: touchesContent ? 1 : current.edited,
     updated_at: stamp(),
   };
   db.prepare(
@@ -653,13 +684,29 @@ export function updateFleetReport(id: string, fields: FleetPatch): FleetReport {
       vehicle_type = @vehicle_type,
       km = @km,
       issue = @issue,
+      issue_done_json = @issue_done_json,
       schedule = @schedule,
       note = @note,
-      edited = 1,
+      edited = @edited,
       updated_at = @updated_at
      WHERE id = @id`,
   ).run({ ...next, id });
-  return mapRow({ ...current, ...next, edited: 1 });
+  return mapRow({ ...current, ...next });
+}
+
+function parseDone(value: string | null | undefined): string[] {
+  try {
+    const parsed = JSON.parse(value || "[]") as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((item) => String(item)).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+function retainDone(issue: string, done: string[]): string[] {
+  const keys = new Set(issueItems(issue).map((item) => item.key));
+  return done.filter((key) => keys.has(key));
 }
 
 export function deleteFleetReport(id: string) {
@@ -685,7 +732,9 @@ const EXPORT_COLUMNS: Array<{ header: string; key: keyof FleetReport | "editedLa
 
 function exportValue(row: FleetReport, key: (typeof EXPORT_COLUMNS)[number]["key"]): string {
   if (key === "editedLabel" || key === "edited") return row.edited ? "ya" : "";
-  return row[key] || "";
+  if (key === "issue") return issueWithStatus(row.issue, row.issueDone);
+  const value = row[key];
+  return typeof value === "string" ? value : "";
 }
 
 function wrappedLines(value: string, width: number): number {

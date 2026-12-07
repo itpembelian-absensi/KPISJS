@@ -1,5 +1,5 @@
 import PDFDocument from "pdfkit";
-import type { FleetFilter, FleetReport } from "./fleet-filter";
+import { issueWithStatus, type FleetFilter, type FleetReport } from "./fleet-filter";
 
 const COLUMNS: Array<{
   label: string;
@@ -11,7 +11,7 @@ const COLUMNS: Array<{
   { label: "No Pol", width: 68, value: (row) => row.plate },
   { label: "Sopir", width: 70, value: (row) => row.driver },
   { label: "Tipe", width: 64, value: (row) => row.vehicleType },
-  { label: "Kendala", width: 228, value: (row) => row.issue },
+  { label: "Kendala", width: 228, value: (row) => issueWithStatus(row.issue, row.issueDone) },
   { label: "Jadwal kirim", width: 190, value: (row) => row.schedule },
 ];
 

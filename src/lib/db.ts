@@ -1161,6 +1161,15 @@ function createSchema(db: Database.Database) {
       ON fleet_reports(plate);
   `);
 
+  const fleetCols = db.prepare("PRAGMA table_info(fleet_reports)").all() as Array<{
+    name: string;
+  }>;
+  if (!fleetCols.some((column) => column.name === "issue_done_json")) {
+    db.exec(
+      "ALTER TABLE fleet_reports ADD COLUMN issue_done_json TEXT NOT NULL DEFAULT '[]'",
+    );
+  }
+
   if (!waNames.has("username")) {
     db.exec("ALTER TABLE kpi_wa_reports ADD COLUMN username TEXT NOT NULL DEFAULT ''");
     try {

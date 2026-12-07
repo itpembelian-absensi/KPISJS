@@ -5,6 +5,8 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import { StatCard } from "@/components/StatCard";
 import {
   filterFleetReports,
+  issueItems,
+  openIssueCount,
   type FleetReport,
   type FleetSnapshot,
 } from "@/lib/fleet-filter";
@@ -119,6 +121,34 @@ export function RekapanClient({ initial }: { initial: FleetSnapshot }) {
       setError("Gagal menyimpan laporan.");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function toggleIssue(row: FleetReport, key: string) {
+    const currentDone = row.issueDone ?? [];
+    const issueDone = currentDone.includes(key)
+      ? currentDone.filter((item) => item !== key)
+      : [...currentDone, key];
+    const previous = data;
+    setData((current) => withIssueDone(current, row.id, issueDone));
+    setError("");
+    try {
+      const response = await fetch(`/api/kpi/rekapan/${row.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ issueDone }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setData(previous);
+        setError(payload.error || "Gagal menandai kendala.");
+        return;
+      }
+      const saved = payload.row as FleetReport | undefined;
+      if (saved) setData((current) => withIssueDone(current, row.id, saved.issueDone));
+    } catch {
+      setData(previous);
+      setError("Gagal menandai kendala.");
     }
   }
 
@@ -249,7 +279,12 @@ export function RekapanClient({ initial }: { initial: FleetSnapshot }) {
 
         <section className="panel min-w-0 p-4">
           <div className="flex flex-wrap items-end justify-between gap-3">
-            <h2 className="text-base font-semibold">Isi rekapan</h2>
+            <div>
+              <h2 className="text-base font-semibold">Isi rekapan</h2>
+              <p className="text-xs text-ink-muted">
+                Centang kendala yang sudah ditangani.
+              </p>
+            </div>
             <div className="flex flex-wrap gap-2 text-sm">
               <label>
                 Dari{" "}
@@ -362,8 +397,8 @@ export function RekapanClient({ initial }: { initial: FleetSnapshot }) {
                       <td className="px-2 py-2 whitespace-nowrap">{row.plate}</td>
                       <td className="px-2 py-2">{row.driver}</td>
                       <td className="px-2 py-2">{row.vehicleType}</td>
-                      <td className="max-w-[240px] px-2 py-2 whitespace-pre-wrap">
-                        {row.issue}
+                      <td className="max-w-[280px] px-2 py-2">
+                        <IssueChecks row={row} onToggle={toggleIssue} />
                       </td>
                       <td className="max-w-[220px] px-2 py-2 whitespace-pre-wrap">
                         {row.schedule}
@@ -474,4 +509,57 @@ function todayKey(): string {
   const now = new Date();
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+function withIssueDone(
+  snapshot: FleetSnapshot,
+  id: string,
+  issueDone: string[],
+): FleetSnapshot {
+  const rows = snapshot.rows.map((row) =>
+    row.id === id ? { ...row, issueDone } : row,
+  );
+  const today = todayKey();
+  return {
+    ...snapshot,
+    rows,
+    kendalaHariIni: rows
+      .filter((row) => row.notedAt.startsWith(today))
+      .reduce((sum, row) => sum + openIssueCount(row.issue, row.issueDone), 0),
+  };
+}
+
+function IssueChecks({
+  row,
+  onToggle,
+}: {
+  row: FleetReport;
+  onToggle: (row: FleetReport, key: string) => void;
+}) {
+  const items = issueItems(row.issue);
+  if (!items.length) return null;
+  const done = new Set(row.issueDone ?? []);
+  return (
+    <ul className="space-y-1">
+      {items.map((item) => {
+        const checked = done.has(item.key);
+        return (
+          <li key={item.key}>
+            <label className="flex items-start gap-2">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={checked}
+                aria-label={`Tandai sudah ditangani: ${item.text}`}
+                onChange={() => onToggle(row, item.key)}
+              />
+              <span className={checked ? "text-ink-muted line-through" : ""}>
+                {item.text}
+              </span>
+            </label>
+          </li>
+        );
+      })}
+    </ul>
+  );
 }

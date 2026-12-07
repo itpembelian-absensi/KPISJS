@@ -8,6 +8,7 @@ export type FleetReport = {
   vehicleType: string;
   km: string;
   issue: string;
+  issueDone: string[];
   schedule: string;
   note: string;
   fullText: string;
@@ -70,6 +71,32 @@ export function filterFleetReports(
     return urut === "tanggal-asc" ? diff : -diff;
   });
   return filtered;
+}
+
+export function issueItems(issue: string): Array<{ key: string; text: string }> {
+  const count = new Map<string, number>();
+  return issue
+    .split(/\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((text) => {
+      const body = text.replace(/^\d+(?:\.\d+)*[.)]\s*/, "").trim().toLowerCase();
+      const next = (count.get(body) ?? 0) + 1;
+      count.set(body, next);
+      return { key: `${next}:${body}`, text };
+    });
+}
+
+export function openIssueCount(issue: string, done: string[]): number {
+  const handled = new Set(done);
+  return issueItems(issue).filter((item) => !handled.has(item.key)).length;
+}
+
+export function issueWithStatus(issue: string, done: string[]): string {
+  const handled = new Set(done);
+  return issueItems(issue)
+    .map((item) => (handled.has(item.key) ? `✓ ${item.text}` : item.text))
+    .join("\n");
 }
 
 export function dateKey(value: string): string {

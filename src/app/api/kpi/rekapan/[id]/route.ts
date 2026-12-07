@@ -38,6 +38,7 @@ export async function PATCH(
       issue: stringField(body.issue),
       schedule: stringField(body.schedule),
       note: stringField(body.note),
+      issueDone: doneField(body.issueDone),
     });
     return NextResponse.json({ ok: true, row, message: "Laporan diperbarui." });
   } catch (error) {
@@ -64,4 +65,9 @@ export async function DELETE(
 
 function stringField(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
+}
+
+function doneField(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.map((item) => String(item)).filter(Boolean);
 }
