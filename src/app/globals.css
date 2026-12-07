@@ -136,6 +136,7 @@ html[data-theme="orchid"] {
 
   html {
     -webkit-text-size-adjust: 100%;
+    color-scheme: only light;
   }
 
   body {
