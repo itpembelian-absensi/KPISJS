@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, ReactNode, useEffect, useMemo, useState } from "react";
 import { StatCard } from "@/components/StatCard";
 import {
   filterFleetReports,
@@ -34,6 +34,7 @@ export function RekapanClient({ initial }: { initial: FleetSnapshot }) {
   const [sopir, setSopir] = useState("");
   const [urut, setUrut] = useState<SortKey>("tanggal-desc");
   const [page, setPage] = useState(1);
+  const [layar, setLayar] = useState<"kendala" | "tambah">("kendala");
 
   const plates = useMemo(() => {
     const values = new Set(
@@ -117,6 +118,7 @@ export function RekapanClient({ initial }: { initial: FleetSnapshot }) {
       setPesan("");
       clearFiles();
       setNotice(payload.message || "Laporan tersimpan.");
+      setLayar("kendala");
     } catch {
       setError("Gagal menyimpan laporan.");
     } finally {
@@ -179,10 +181,30 @@ export function RekapanClient({ initial }: { initial: FleetSnapshot }) {
         />
       </div>
 
+      <div className="grid grid-cols-2 gap-2 lg:hidden">
+        <button
+          type="button"
+          className={layar === "kendala" ? TAB_ON : TAB_OFF}
+          onClick={() => setLayar("kendala")}
+        >
+          Kendala
+        </button>
+        <button
+          type="button"
+          className={layar === "tambah" ? TAB_ON : TAB_OFF}
+          onClick={() => setLayar("tambah")}
+        >
+          Tambah
+        </button>
+      </div>
+      {notice ? <p className="text-sm text-ok lg:hidden">{notice}</p> : null}
+
       <div className="grid gap-5 xl:grid-cols-[360px_minmax(0,1fr)]">
         <form
           onSubmit={onSubmit}
-          className="panel space-y-3 p-4"
+          className={`panel order-2 space-y-3 p-4 xl:order-1 ${
+            layar === "tambah" ? "block" : "hidden lg:block"
+          }`}
           onPaste={(event) => {
             const images = imageFilesFromClipboard(event.clipboardData);
             if (!images.length) return;
@@ -193,12 +215,28 @@ export function RekapanClient({ initial }: { initial: FleetSnapshot }) {
           <div>
             <h2 className="text-base font-semibold">Tambah laporan hari ini</h2>
             <p className="mt-1 text-sm text-ink-muted">
-              Tempel teks laporan di kotak tulis. Untuk screenshot WhatsApp,
-              tempel gambar di kotak putus-putus di bawah ini.
+              Pilih gambar WhatsApp dari galeri, atau tempel teks laporannya.
             </p>
           </div>
+          <input
+            id="rekapan-gambar"
+            type="file"
+            accept="image/*"
+            multiple
+            className="hidden"
+            onChange={(event) => {
+              if (event.target.files) addFiles(event.target.files);
+              event.target.value = "";
+            }}
+          />
+          <label
+            htmlFor="rekapan-gambar"
+            className="flex min-h-12 w-full cursor-pointer items-center justify-center rounded-xl bg-brand px-4 text-base font-medium text-white lg:hidden"
+          >
+            Pilih gambar WhatsApp
+          </label>
           <div
-            className="rounded-xl border border-dashed border-brand/50 bg-brand-soft/40 px-4 py-4 text-center outline-none focus:ring-2 focus:ring-brand"
+            className="hidden rounded-xl border border-dashed border-brand/50 bg-brand-soft/40 px-4 py-4 text-center outline-none focus:ring-2 focus:ring-brand lg:block"
             onDragOver={(event) => event.preventDefault()}
             onDrop={(event) => {
               event.preventDefault();
@@ -210,106 +248,116 @@ export function RekapanClient({ initial }: { initial: FleetSnapshot }) {
             <p className="mt-1 text-xs text-ink-muted">
               Klik kotak ini, lalu tekan Ctrl+V. Bisa juga seret gambar ke sini.
             </p>
-            {files.length > 0 ? (
-              <div className="mt-3 grid grid-cols-1 gap-2 text-left">
-                {files.map((item, index) => (
-                  <figure
-                    key={`${item.file.name}-${item.file.size}-${index}`}
-                    className="overflow-hidden rounded-lg border border-line bg-surface"
-                  >
-                    {item.url ? (
-                      <img
-                        src={item.url}
-                        alt={item.file.name || "Pratinjau gambar"}
-                        className="max-h-64 w-full bg-bg-elevated object-contain"
-                      />
-                    ) : (
-                      <div className="px-3 py-6 text-center text-sm text-ink-muted">
-                        {item.file.name || "Berkas"}
-                      </div>
-                    )}
-                    <figcaption className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs">
-                      <span className="truncate">{item.file.name || "gambar"}</span>
-                      <button
-                        type="button"
-                        className="shrink-0 text-danger"
-                        onClick={() => removeFile(index)}
-                      >
-                        Hapus
-                      </button>
-                    </figcaption>
-                  </figure>
-                ))}
-              </div>
-            ) : null}
-            <label className="mt-3 inline-block cursor-pointer rounded-xl border border-line bg-surface px-3 py-2 text-sm">
+            <label
+              htmlFor="rekapan-gambar"
+              className="mt-3 inline-block cursor-pointer rounded-xl border border-line bg-surface px-3 py-2 text-sm"
+            >
               Pilih file
-              <input
-                type="file"
-                accept="image/*,.txt,.csv"
-                multiple
-                hidden
-                onChange={(event) => {
-                  if (event.target.files) addFiles(event.target.files);
-                  event.target.value = "";
-                }}
-              />
             </label>
           </div>
-          <label className="block text-sm">
-            Teks laporan
+          {files.length > 0 ? (
+            <div className="grid grid-cols-1 gap-2">
+              {files.map((item, index) => (
+                <figure
+                  key={`${item.file.name}-${item.file.size}-${index}`}
+                  className="overflow-hidden rounded-lg border border-line bg-surface"
+                >
+                  {item.url ? (
+                    <img
+                      src={item.url}
+                      alt={item.file.name || "Pratinjau gambar"}
+                      className="max-h-64 w-full bg-bg-elevated object-contain"
+                    />
+                  ) : (
+                    <div className="px-3 py-6 text-center text-sm text-ink-muted">
+                      {item.file.name || "Berkas"}
+                    </div>
+                  )}
+                  <figcaption className="flex items-center justify-between gap-2 px-3 py-2 text-sm">
+                    <span className="truncate">{item.file.name || "gambar"}</span>
+                    <button
+                      type="button"
+                      className="shrink-0 py-1 text-danger"
+                      onClick={() => removeFile(index)}
+                    >
+                      Hapus
+                    </button>
+                  </figcaption>
+                </figure>
+              ))}
+            </div>
+          ) : null}
+          <label className="block text-base lg:text-sm">
+            Tempel teks dari WhatsApp
             <textarea
               value={pesan}
               onChange={(event) => setPesan(event.target.value)}
-              rows={8}
+              rows={6}
               placeholder="Tgl, No Pol, Sopir, Kendala, Jadwal kirim..."
-              className="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm"
+              className="mt-1 min-h-36 w-full rounded-xl border border-line bg-surface px-3 py-3 text-base lg:text-sm"
             />
           </label>
           <button
             type="submit"
             disabled={saving}
-            className="w-full rounded-xl bg-brand px-4 py-2 text-sm font-medium text-white disabled:opacity-60"
+            className="min-h-12 w-full rounded-xl bg-brand px-4 py-3 text-base font-medium text-white disabled:opacity-60"
           >
             {saving ? "Menyimpan..." : "Simpan ke rekapan"}
           </button>
-          {notice ? <p className="text-sm text-ok">{notice}</p> : null}
+          {notice ? <p className="hidden text-sm text-ok lg:block">{notice}</p> : null}
           {error ? <p className="text-sm text-danger">{error}</p> : null}
         </form>
 
-        <section className="panel min-w-0 p-4">
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <h2 className="text-base font-semibold">Isi rekapan</h2>
-              <p className="text-xs text-ink-muted">
-                Centang kendala yang sudah ditangani.
-              </p>
+        <section
+          className={`panel order-1 min-w-0 p-4 xl:order-2 ${
+            layar === "kendala" ? "block" : "hidden lg:block"
+          }`}
+        >
+          <div className="flex flex-col gap-3">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold">Isi rekapan</h2>
+                <p className="text-xs text-ink-muted">
+                  Centang kendala yang sudah ditangani.
+                </p>
+              </div>
+              <div className="flex shrink-0 gap-2 text-sm">
+                <a
+                  href={exportHref("xlsx")}
+                  className="rounded-lg bg-brand px-3 py-1.5 font-medium text-white"
+                >
+                  Excel
+                </a>
+                <a
+                  href={exportHref("pdf")}
+                  className="rounded-lg border border-line bg-surface px-3 py-1.5 font-medium"
+                >
+                  PDF
+                </a>
+              </div>
             </div>
-            <div className="flex flex-wrap gap-2 text-sm">
-              <label>
-                Dari{" "}
+            <div className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-3 lg:grid-cols-5">
+              <FilterField label="Dari">
                 <input
                   type="date"
                   value={dari}
                   onChange={(event) => setDari(event.target.value)}
-                  className="rounded-lg border border-line bg-surface px-2 py-1"
+                  className={FILTER_INPUT}
                 />
-              </label>
-              <label>
-                Sampai{" "}
+              </FilterField>
+              <FilterField label="Sampai">
                 <input
                   type="date"
                   value={sampai}
                   onChange={(event) => setSampai(event.target.value)}
-                  className="rounded-lg border border-line bg-surface px-2 py-1"
+                  className={FILTER_INPUT}
                 />
-              </label>
-              <label>
-                No pol{" "}
+              </FilterField>
+              <FilterField label="No pol">
                 <select
                   value={nopol}
                   onChange={(event) => setNopol(event.target.value)}
-                  className="rounded-lg border border-line bg-surface px-2 py-1"
+                  className={FILTER_INPUT}
                 >
                   <option value="">Semua</option>
                   {plates.map((plate) => (
@@ -318,13 +366,12 @@ export function RekapanClient({ initial }: { initial: FleetSnapshot }) {
                     </option>
                   ))}
                 </select>
-              </label>
-              <label>
-                Sopir{" "}
+              </FilterField>
+              <FilterField label="Sopir">
                 <select
                   value={sopir}
                   onChange={(event) => setSopir(event.target.value)}
-                  className="rounded-lg border border-line bg-surface px-2 py-1"
+                  className={FILTER_INPUT}
                 >
                   <option value="">Semua</option>
                   {drivers.map((driver) => (
@@ -333,13 +380,12 @@ export function RekapanClient({ initial }: { initial: FleetSnapshot }) {
                     </option>
                   ))}
                 </select>
-              </label>
-              <label>
-                Urutkan{" "}
+              </FilterField>
+              <FilterField label="Urutkan" className="col-span-2 sm:col-span-1">
                 <select
                   value={urut}
                   onChange={(event) => setUrut(event.target.value as SortKey)}
-                  className="rounded-lg border border-line bg-surface px-2 py-1"
+                  className={FILTER_INPUT}
                 >
                   <option value="tanggal-desc">Tanggal terbaru</option>
                   <option value="tanggal-asc">Tanggal terlama</option>
@@ -350,23 +396,28 @@ export function RekapanClient({ initial }: { initial: FleetSnapshot }) {
                   <option value="sopir-asc">Sopir A–Z</option>
                   <option value="sopir-desc">Sopir Z–A</option>
                 </select>
-              </label>
-              <a
-                href={exportHref("xlsx")}
-                className="rounded-lg bg-brand px-3 py-1.5 font-medium text-white"
-              >
-                Excel
-              </a>
-              <a
-                href={exportHref("pdf")}
-                className="rounded-lg border border-line bg-surface px-3 py-1.5 font-medium"
-              >
-                PDF
-              </a>
+              </FilterField>
             </div>
           </div>
 
-          <div className="mt-3 overflow-x-auto">
+          <div className="mt-3 space-y-3 lg:hidden">
+            {pageRows.length === 0 ? (
+              <p className="py-6 text-sm text-ink-muted">
+                Belum ada laporan untuk filter ini.
+              </p>
+            ) : (
+              pageRows.map((row) => (
+                <ReportCard
+                  key={row.id}
+                  row={row}
+                  onToggle={toggleIssue}
+                  onRemove={remove}
+                />
+              ))
+            )}
+          </div>
+
+          <div className="mt-3 hidden overflow-x-auto lg:block">
             <table className="w-full min-w-[860px] text-left text-sm">
               <thead className="text-xs text-ink-muted">
                 <tr>
@@ -435,7 +486,7 @@ export function RekapanClient({ initial }: { initial: FleetSnapshot }) {
                 <div className="flex flex-wrap items-center gap-1">
                   <button
                     type="button"
-                    className="rounded-lg border border-line px-2 py-1 disabled:opacity-40"
+                    className="rounded-lg border border-line px-3 py-2 disabled:opacity-40"
                     disabled={currentPage <= 1}
                     onClick={() => setPage(currentPage - 1)}
                   >
@@ -446,7 +497,7 @@ export function RekapanClient({ initial }: { initial: FleetSnapshot }) {
                       <button
                         key={number}
                         type="button"
-                        className={`min-w-8 rounded-lg border px-2 py-1 ${
+                        className={`min-w-9 rounded-lg border px-2 py-2 ${
                           number === currentPage
                             ? "border-brand bg-brand text-white"
                             : "border-line"
@@ -459,7 +510,7 @@ export function RekapanClient({ initial }: { initial: FleetSnapshot }) {
                   )}
                   <button
                     type="button"
-                    className="rounded-lg border border-line px-2 py-1 disabled:opacity-40"
+                    className="rounded-lg border border-line px-3 py-2 disabled:opacity-40"
                     disabled={currentPage >= pageCount}
                     onClick={() => setPage(currentPage + 1)}
                   >
@@ -477,6 +528,8 @@ export function RekapanClient({ initial }: { initial: FleetSnapshot }) {
 }
 
 const PAGE_SIZE = 8;
+const TAB_ON = "min-h-11 rounded-xl bg-brand text-sm font-medium text-white";
+const TAB_OFF = "min-h-11 rounded-xl border border-line bg-surface text-sm font-medium";
 
 type PendingFile = { file: File; url: string };
 
@@ -532,12 +585,14 @@ function withIssueDone(
 function IssueChecks({
   row,
   onToggle,
+  roomy = false,
 }: {
   row: FleetReport;
   onToggle: (row: FleetReport, key: string) => void;
+  roomy?: boolean;
 }) {
   const items = issueItems(row.issue);
-  if (!items.length) return null;
+  if (!items.length) return <p className="text-sm text-ink-muted">Tidak ada kendala.</p>;
   const done = new Set(row.issueDone ?? []);
   return (
     <ul className="space-y-1">
@@ -545,15 +600,25 @@ function IssueChecks({
         const checked = done.has(item.key);
         return (
           <li key={item.key}>
-            <label className="flex items-start gap-2">
+            <label
+              className={
+                roomy
+                  ? "flex min-h-11 items-center gap-3 rounded-lg px-1 py-1.5 active:bg-bg-elevated"
+                  : "flex items-start gap-2"
+              }
+            >
               <input
                 type="checkbox"
-                className="mt-0.5"
+                className={roomy ? "h-5 w-5 shrink-0" : "mt-0.5"}
                 checked={checked}
                 aria-label={`Tandai sudah ditangani: ${item.text}`}
                 onChange={() => onToggle(row, item.key)}
               />
-              <span className={checked ? "text-ink-muted line-through" : ""}>
+              <span
+                className={`${roomy ? "text-base leading-snug" : ""} ${
+                  checked ? "text-ink-muted line-through" : ""
+                }`}
+              >
                 {item.text}
               </span>
             </label>
@@ -561,5 +626,68 @@ function IssueChecks({
         );
       })}
     </ul>
+  );
+}
+
+const FILTER_INPUT =
+  "mt-1 w-full max-w-full rounded-lg border border-line bg-surface px-2 py-2";
+
+function FilterField({
+  label,
+  children,
+  className = "",
+}: {
+  label: string;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <label className={`block min-w-0 text-xs text-ink-muted ${className}`}>
+      {label}
+      {children}
+    </label>
+  );
+}
+
+function ReportCard({
+  row,
+  onToggle,
+  onRemove,
+}: {
+  row: FleetReport;
+  onToggle: (row: FleetReport, key: string) => void;
+  onRemove: (row: FleetReport) => void;
+}) {
+  const meta = [row.driver, row.vehicleType, row.reportTime].filter(Boolean).join(" · ");
+  return (
+    <article className="rounded-xl border border-line bg-surface p-3">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="truncate text-base font-semibold">{row.plate || "Tanpa no pol"}</p>
+          <p className="truncate text-sm text-ink-muted">{meta || "—"}</p>
+        </div>
+        <p className="shrink-0 text-right text-sm">
+          <span className="block font-medium">{row.reportDate || "—"}</span>
+          <span className="text-xs text-ink-muted">{row.notedAt}</span>
+        </p>
+      </div>
+      <div className="mt-2 border-t border-line pt-2">
+        <IssueChecks row={row} onToggle={onToggle} roomy />
+      </div>
+      {row.schedule ? (
+        <p className="mt-2 whitespace-pre-wrap text-sm text-ink-muted">
+          <span className="font-medium text-ink">Jadwal. </span>
+          {row.schedule}
+        </p>
+      ) : null}
+      <div className="mt-2 flex gap-4 text-sm">
+        <Link href={`/kpi/rekapan/${row.id}/edit`} className="py-1 text-brand">
+          Ubah
+        </Link>
+        <button type="button" className="py-1 text-danger" onClick={() => onRemove(row)}>
+          Hapus
+        </button>
+      </div>
+    </article>
   );
 }
