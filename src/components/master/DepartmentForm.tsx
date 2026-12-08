@@ -3,6 +3,12 @@
 import Link from "next/link";
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
+import {
+  ACTIVITY_FIELD_OPTIONS,
+  ACTIVITY_FIELD_PRESETS,
+  suggestedActivityFields,
+  type ActivityFieldKey,
+} from "@/lib/activity-fields";
 import type { Department } from "@/lib/types";
 
 export function DepartmentForm({
@@ -13,7 +19,22 @@ export function DepartmentForm({
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [activityFields, setActivityFields] = useState<ActivityFieldKey[]>(() => {
+    if (initial?.activityFields) {
+      return ACTIVITY_FIELD_OPTIONS.map((field) => field.key).filter((key) =>
+        initial.activityFields?.includes(key),
+      );
+    }
+    if (initial) return suggestedActivityFields(initial);
+    return ACTIVITY_FIELD_OPTIONS.map((field) => field.key);
+  });
   const isEdit = Boolean(initial?.id);
+
+  function toggleField(key: ActivityFieldKey, on: boolean) {
+    setActivityFields((prev) =>
+      on ? [...prev, key] : prev.filter((item) => item !== key),
+    );
+  }
 
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -30,6 +51,7 @@ export function DepartmentForm({
           name: fd.get("name"),
           description: fd.get("description"),
           active: fd.get("active") === "on",
+          activityFields,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -87,6 +109,37 @@ export function DepartmentForm({
         />
         Aktif
       </label>
+      <div className="rounded-xl border border-line bg-bg-elevated/50 p-3">
+        <p className="text-sm font-medium">Field form kegiatan</p>
+        <p className="mt-1 text-[11px] text-ink-muted">
+          Centang field yang dipakai departemen ini. Judul kegiatan selalu ada.
+          Foto, dokumen, dan field lain boleh dimatikan.
+        </p>
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {ACTIVITY_FIELD_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={() => setActivityFields(preset.fields)}
+              className="rounded-lg border border-line px-2.5 py-1 text-xs font-medium hover:bg-bg-elevated"
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+        <div className="mt-3 grid gap-1.5 sm:grid-cols-2">
+          {ACTIVITY_FIELD_OPTIONS.map((field) => (
+            <label key={field.key} className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={activityFields.includes(field.key)}
+                onChange={(e) => toggleField(field.key, e.target.checked)}
+              />
+              {field.label}
+            </label>
+          ))}
+        </div>
+      </div>
       {error ? <p className="text-sm text-danger">{error}</p> : null}
       <div className="flex flex-wrap gap-2 pt-1">
         <button

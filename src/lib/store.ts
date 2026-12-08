@@ -12,7 +12,9 @@ import { backfillCustomersFromSubmissions } from "./customer-ops";
 import { ensureGowaConfig } from "./gowa";
 import { seedMeetingMenuIfMissing } from "./meeting-ops";
 import { seedPengajuanMenusIfMissing } from "./pengajuan-ops";
+import { notifyTicketCreated, notifyTicketFinished } from "./notifications";
 import { boolToInt, getDb, getMeta, intToBool, setMeta } from "./db";
+import { parseActivityFields } from "./activity-fields";
 import {
   defaultEmployeeExcelPath,
   parseEmployeeExcel,
@@ -62,6 +64,7 @@ type DeptRow = {
   name: string;
   description: string;
   active: number;
+  activity_fields_json?: string | null;
 };
 
 type KpiFunctionRow = {
@@ -189,6 +192,7 @@ function mapDepartment(row: DeptRow): Department {
     name: row.name,
     description: row.description,
     active: intToBool(row.active),
+    activityFields: parseActivityFields(row.activity_fields_json),
   };
 }
 
@@ -1899,7 +1903,7 @@ export function upsertDepartment(
       getDb()
         .prepare(
           `UPDATE departments
-           SET code = ?, name = ?, description = ?, active = ?
+           SET code = ?, name = ?, description = ?, active = ?, activity_fields_json = ?
            WHERE id = ?`,
         )
         .run(
@@ -1907,6 +1911,11 @@ export function upsertDepartment(
           name,
           input.description ?? existing.description,
           boolToInt(input.active ?? intToBool(existing.active)),
+          input.activityFields === undefined
+            ? (existing.activity_fields_json ?? null)
+            : input.activityFields == null
+              ? null
+              : JSON.stringify(input.activityFields),
           input.id,
         );
       return mapDepartment(
@@ -1930,13 +1939,21 @@ export function upsertDepartment(
     name,
     description: input.description ?? "",
     active: input.active ?? true,
+    activityFields: input.activityFields ?? null,
   };
   getDb()
     .prepare(
-      `INSERT INTO departments (id, code, name, description, active)
-       VALUES (?, ?, ?, ?, ?)`,
+      `INSERT INTO departments (id, code, name, description, active, activity_fields_json)
+       VALUES (?, ?, ?, ?, ?, ?)`,
     )
-    .run(dept.id, dept.code, dept.name, dept.description, boolToInt(dept.active));
+    .run(
+      dept.id,
+      dept.code,
+      dept.name,
+      dept.description,
+      boolToInt(dept.active),
+      dept.activityFields == null ? null : JSON.stringify(dept.activityFields),
+    );
   ensureDepartmentKpiTemplates();
   return dept;
 }
@@ -2665,6 +2682,11 @@ export function createTicket(input: {
 
   insertTicket(ticket);
   bumpTicketNumber(num);
+  try {
+    notifyTicketCreated(ticket);
+  } catch {
+    // notifikasi tidak boleh menggagalkan pembuatan tiket
+  }
   return ticket;
 }
 
@@ -2730,6 +2752,7 @@ export function updateTicket(
   ensureDb();
   const ticket = getTicket(id);
   if (!ticket) return null;
+  const statusBefore = ticket.status;
 
   const now = new Date().toISOString();
   const agents = listAgents();
@@ -2856,6 +2879,17 @@ export function updateTicket(
 
   ticket.updatedAt = now;
   updateTicketRow(ticket);
+  if (
+    (ticket.status === "resolved" || ticket.status === "closed") &&
+    statusBefore !== "resolved" &&
+    statusBefore !== "closed"
+  ) {
+    try {
+      notifyTicketFinished(ticket);
+    } catch {
+      // notifikasi tidak boleh menggagalkan pembaruan tiket
+    }
+  }
   return ticket;
 }
 

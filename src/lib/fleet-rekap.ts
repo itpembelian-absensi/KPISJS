@@ -46,10 +46,10 @@ const INLINE_LABELS: Array<[string, RegExp]> = [
 ];
 
 const FIELD: Record<string, RegExp> = {
-  tanggal: /^(?:tgl|tanggal|tol|tgi|tg1|tql)\s*[:\-]?\s*(.+)$/im,
-  nopol: /^(?:no\.?\s*po(?:lisi|[a-z]{1,2})|nopol)\b\s*[:\-•.]?\s*(.+)$/im,
-  sopir: /^(?:so?pir|supir)\s*[:\-•.]?\s*(.+)$/im,
-  tipe: /^tipe(?:\s+kendaraan)?\s*[:\-]?\s*(.+)$/im,
+  tanggal: /^(?:tgl|tanggal|tol|tgi|tg1|tql)[ \t]*[:\-]?[ \t]*(.+)$/im,
+  nopol: /^(?:no\.?[ \t]*po(?:lisi|[a-z]{1,2})|nopol)\b[ \t]*[:\-•.]?[ \t]*(.+)$/im,
+  sopir: /^(?:so?pir|supir)[ \t]*[:\-•.]?[ \t]*(.+)$/im,
+  tipe: /^tipe(?:[ \t]+kendaraan)?[ \t]*[:\-]?[ \t]*(.+)$/im,
 };
 
 const PLATE_LINE = /^(?:[a-z]{1,2}\s*)?\d{3,4}\s*[a-z]{1,3}$/i;
@@ -101,7 +101,9 @@ function shortValue(value: string): string {
 
 function field(text: string, name: string): string {
   const match = FIELD[name].exec(text);
-  return match ? cleanText(match[1]) : "";
+  const value = match ? cleanText(match[1]) : "";
+  if (!value || /^[:\-•.\s]+$/.test(value)) return "";
+  return value;
 }
 
 function plate(text: string): string {
@@ -370,6 +372,20 @@ function normalizeOcr(text: string): string {
     .replace(/\bno\.?\s*po(?:lisi|[a-z]{1,2})\b/gi, "No Pol")
     .replace(/\bhare\b/gi, "Hari")
     .replace(/\bdesem\S*/gi, "desember");
+}
+
+export function reportHasContent(draft: FleetDraft): boolean {
+  return [
+    draft.reportDate,
+    draft.reportTime,
+    draft.plate,
+    draft.driver,
+    draft.vehicleType,
+    draft.km,
+    draft.issue,
+    draft.schedule,
+    draft.note,
+  ].some((value) => value.trim());
 }
 
 export function parseReports(

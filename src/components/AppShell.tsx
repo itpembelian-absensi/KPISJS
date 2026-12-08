@@ -12,6 +12,7 @@ import {
   type NavItem,
 } from "@/lib/auth";
 import { CompanyLogo } from "@/components/CompanyLogo";
+import { NotificationBell } from "@/components/NotificationBell";
 import { ChangePasswordModal } from "@/components/ChangePasswordModal";
 import { DEFAULT_APP_TITLE, DEFAULT_APP_TAGLINE } from "@/lib/branding-types";
 import { ROLE_LABEL, type SessionUser } from "@/lib/types";
@@ -540,11 +541,10 @@ export function AppShell({
       ) : null}
 
       <div className="flex min-w-0 flex-1 flex-col gap-3 sm:gap-5 print:block print:w-full">
-        {logoUrl ? (
-          <div className="hidden justify-end print:hidden md:flex">
-            <CompanyLogo url={logoUrl} />
-          </div>
-        ) : null}
+        <div className="hidden items-center justify-end gap-3 print:hidden md:flex">
+          <NotificationBell />
+          {logoUrl ? <CompanyLogo url={logoUrl} /> : null}
+        </div>
 
         <header className="panel sticky top-3 z-40 flex items-center justify-between gap-3 px-3 py-2.5 print:hidden sm:px-4 sm:py-3 md:hidden">
           <div className="flex min-w-0 items-center gap-2.5">
@@ -566,6 +566,7 @@ export function AppShell({
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            <NotificationBell />
             {logoUrl ? (
               <CompanyLogo url={logoUrl} size="sm" showActions={false} />
             ) : null}

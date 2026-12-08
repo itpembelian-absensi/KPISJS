@@ -16,6 +16,7 @@ import {
   listFleetReports,
   looksLikeReport,
   parseReports,
+  reportHasContent,
 } from "@/lib/fleet-rekap";
 import { getUserBySessionToken } from "@/lib/store";
 
@@ -140,18 +141,21 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  if (!drafts.length) {
+  const ready = drafts.filter(reportHasContent);
+  if (!ready.length) {
     return NextResponse.json(
       {
         error:
           warnings.join(" ") ||
-          "Tidak ada laporan yang bisa ditambahkan.",
+          (looksLikeReport(pesan)
+            ? "Isi dulu tanggal, no pol, sopir, kendala, atau jadwal di template."
+            : "Tidak ada laporan yang bisa ditambahkan."),
       },
       { status: 400 },
     );
   }
 
-  const { added, skipped } = addFleetReports(drafts, gate.user.name);
+  const { added, skipped } = addFleetReports(ready, gate.user.name);
   if (!added) {
     return NextResponse.json(
       { error: "Laporan yang sama sudah ada di rekapan." },

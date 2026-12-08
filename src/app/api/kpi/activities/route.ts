@@ -98,6 +98,7 @@ export async function POST(req: NextRequest) {
       frequency: (body.frequency || "daily") as KpiActivityFrequency,
       assigneeStaffId: body.assigneeStaffId || null,
       activityDate: body.activityDate || null,
+      detail: body.detail ?? undefined,
     });
     if ("error" in result) {
       return NextResponse.json({ error: result.error }, { status: 400 });

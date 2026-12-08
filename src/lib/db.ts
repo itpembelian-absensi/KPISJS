@@ -274,6 +274,24 @@ function createSchema(db: Database.Database) {
     CREATE INDEX IF NOT EXISTS idx_password_reset_requests_user
       ON password_reset_requests(user_id);
 
+    CREATE TABLE IF NOT EXISTS notifications (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      body TEXT NOT NULL DEFAULT '',
+      href TEXT NOT NULL DEFAULT '',
+      kind TEXT NOT NULL DEFAULT '',
+      ref_key TEXT NOT NULL DEFAULT '',
+      read_at TEXT,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_notifications_user
+      ON notifications(user_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_notifications_ref
+      ON notifications(user_id, ref_key);
+
     CREATE TABLE IF NOT EXISTS tickets (
       id TEXT PRIMARY KEY,
       code TEXT NOT NULL UNIQUE,
@@ -698,6 +716,16 @@ function createSchema(db: Database.Database) {
     db.exec(
       "ALTER TABLE kpi_activities ADD COLUMN frequency TEXT NOT NULL DEFAULT 'daily'",
     );
+  }
+  if (!actNames.has("detail_json")) {
+    db.exec("ALTER TABLE kpi_activities ADD COLUMN detail_json TEXT");
+  }
+
+  const deptCols = db
+    .prepare("PRAGMA table_info(departments)")
+    .all() as Array<{ name: string }>;
+  if (!deptCols.some((column) => column.name === "activity_fields_json")) {
+    db.exec("ALTER TABLE departments ADD COLUMN activity_fields_json TEXT");
   }
 
   // Migrasi kpi_functions → per departemen

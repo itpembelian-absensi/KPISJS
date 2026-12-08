@@ -3,6 +3,7 @@ import { deleteActivityUploadFolder } from "./activity-photos";
 import { getDb, getMeta, setMeta } from "./db";
 import { rollupMaju, type MajuWeightedScore } from "./kpi-maju";
 import { listMajuGroups } from "./kpi-maju-ops";
+import { parseDailyReport } from "./daily-report";
 import { listDepartments, listKpiFunctions } from "./store";
 import type {
   KpiActivity,
@@ -58,6 +59,7 @@ type ActivityRow = {
   activity_date: string | null;
   photo_urls_json?: string | null;
   document_urls_json?: string | null;
+  detail_json?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -154,6 +156,7 @@ function mapActivity(row: ActivityRow): KpiActivity {
     activityDate: row.activity_date,
     photoUrls: parsePhotoUrls(row.photo_urls_json),
     documents: parseDocuments(row.document_urls_json),
+    detail: parseDailyReport(row.detail_json),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -376,7 +379,7 @@ export function upsertKpiActivity(
         `UPDATE kpi_activities SET
           department_id = ?, project_id = ?, kpi_function_id = ?, title = ?,
           description = ?, status = ?, frequency = ?, assignee_staff_id = ?,
-          activity_date = ?, updated_at = ?
+          activity_date = ?, detail_json = ?, updated_at = ?
          WHERE id = ?`,
       )
       .run(
@@ -389,6 +392,11 @@ export function upsertKpiActivity(
         frequency,
         input.assigneeStaffId ?? null,
         input.activityDate ?? null,
+        input.detail === undefined
+          ? (existing.detail_json ?? null)
+          : input.detail == null
+            ? null
+            : JSON.stringify(input.detail),
         now,
         input.id,
       );
@@ -412,6 +420,7 @@ export function upsertKpiActivity(
     activityDate: input.activityDate ?? now.slice(0, 10),
     photoUrls: [],
     documents: [],
+    detail: input.detail ?? null,
     createdAt: now,
     updatedAt: now,
   };
@@ -421,8 +430,8 @@ export function upsertKpiActivity(
       `INSERT INTO kpi_activities (
         id, department_id, project_id, kpi_function_id, title, description,
         status, frequency, assignee_staff_id, activity_date, photo_urls_json,
-        document_urls_json, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        document_urls_json, detail_json, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       activity.id,
@@ -437,6 +446,7 @@ export function upsertKpiActivity(
       activity.activityDate,
       "[]",
       "[]",
+      activity.detail == null ? null : JSON.stringify(activity.detail),
       activity.createdAt,
       activity.updatedAt,
     );

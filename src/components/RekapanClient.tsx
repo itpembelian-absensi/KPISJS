@@ -21,9 +21,26 @@ type SortKey =
   | "sopir-asc"
   | "sopir-desc";
 
+const LAPORAN_TEMPLATE = `Tgl:
+Hari:
+No Pol:
+Supir:
+Tipe Kendaraan:
+Kendala:
+1.
+2.
+3.
+4.
+5.
+Besok ada jadwal kirim ke:
+1.
+2.
+3.
+4.`;
+
 export function RekapanClient({ initial }: { initial: FleetSnapshot }) {
   const [data, setData] = useState(initial);
-  const [pesan, setPesan] = useState("");
+  const [pesan, setPesan] = useState(LAPORAN_TEMPLATE);
   const [files, setFiles] = useState<PendingFile[]>([]);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -115,7 +132,7 @@ export function RekapanClient({ initial }: { initial: FleetSnapshot }) {
         return;
       }
       setData(payload.snapshot);
-      setPesan("");
+      setPesan(LAPORAN_TEMPLATE);
       clearFiles();
       setNotice(payload.message || "Laporan tersimpan.");
       setLayar("kendala");
@@ -292,9 +309,9 @@ export function RekapanClient({ initial }: { initial: FleetSnapshot }) {
             <textarea
               value={pesan}
               onChange={(event) => setPesan(event.target.value)}
-              rows={6}
+              rows={14}
               placeholder="Tgl, No Pol, Sopir, Kendala, Jadwal kirim..."
-              className="mt-1 min-h-36 w-full rounded-xl border border-line bg-surface px-3 py-3 text-base lg:text-sm"
+              className="mt-1 min-h-72 w-full rounded-xl border border-line bg-surface px-3 py-3 text-base lg:text-sm"
             />
           </label>
           <button

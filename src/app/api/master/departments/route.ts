@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { canManageMaster, SESSION_COOKIE } from "@/lib/auth";
+import { normalizeActivityFields } from "@/lib/activity-fields";
 import {
   getUserBySessionToken,
   listDepartments,
@@ -38,6 +39,7 @@ export async function POST(req: NextRequest) {
       name: String(body.name),
       description: String(body.description || ""),
       active: body.active ?? true,
+      activityFields: normalizeActivityFields(body.activityFields),
     });
     if ("error" in result) {
       return NextResponse.json({ error: result.error }, { status: 400 });

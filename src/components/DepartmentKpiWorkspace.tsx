@@ -6,6 +6,9 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ActivityPhotoSlider } from "@/components/ActivityPhotoSlider";
 import { ActivityDocumentList } from "@/components/ActivityDocumentList";
 import { ActivityExportBar } from "@/components/ActivityExportBar";
+import { DailyReportForm } from "@/components/DailyReportForm";
+import { hasActivityField } from "@/lib/activity-fields";
+import { dailyReportKinds, reportTitle, summarizeDailyReport } from "@/lib/daily-report";
 import { WaReportWorkspace } from "@/components/WaReportWorkspace";
 import {
   frequencyExportLabel,
@@ -62,6 +65,7 @@ import { buildFunctionScoreFormula } from "@/lib/score-formula";
 import type {
   Agent,
   AttendancePeriodSummary,
+  DailyReportDetail,
   Department,
   ItMember,
   KpiActivity,
@@ -390,6 +394,7 @@ export function DepartmentKpiWorkspace({
     setWaReports(initialWaReports);
   }, [initialWaReports]);
   const [error, setError] = useState<string | null>(null);
+  const [importNote, setImportNote] = useState<string | null>(null);
   const [assessMessage, setAssessMessage] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   /** Filter skor: all = departemen, atau id staf */
@@ -1726,6 +1731,87 @@ export function DepartmentKpiWorkspace({
     router.refresh();
   }
 
+  async function importActivityFile(file: File) {
+    setSaving(true);
+    setError(null);
+    setImportNote(null);
+    try {
+      const body = new FormData();
+      body.set("file", file);
+      body.set("departmentId", deptId);
+      body.set("frequency", activityFreq);
+      const res = await fetch("/api/kpi/activities/import", {
+        method: "POST",
+        body,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.error || "Gagal unggah Excel");
+        return;
+      }
+      const created = (data.activities ?? []) as KpiActivity[];
+      if (created.length) {
+        setActivities((prev) => [...created, ...prev]);
+      }
+      const warnings = Array.isArray(data.warnings)
+        ? data.warnings.filter((item: unknown) => typeof item === "string")
+        : [];
+      const skipped = Number(data.skipped || 0);
+      setImportNote(
+        [
+          `${created.length} kegiatan masuk.`,
+          skipped ? `${skipped} baris dilewati karena sudah ada.` : "",
+          ...warnings,
+        ]
+          .filter(Boolean)
+          .join(" "),
+      );
+      router.refresh();
+    } catch {
+      setError("Koneksi gagal / server error. Coba lagi.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function saveDailyReport(
+    detail: DailyReportDetail,
+    assigneeStaffId: string | null,
+  ) {
+    setSaving(true);
+    setError(null);
+    const res = await fetch("/api/kpi/activities", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: editingActivity?.id,
+        title: reportTitle(detail.kind),
+        departmentId: deptId,
+        description: summarizeDailyReport(detail),
+        status: "in_progress",
+        frequency: activityFreq,
+        assigneeStaffId,
+        activityDate: detail.tanggal || null,
+        detail,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setSaving(false);
+      setError(data.error || "Gagal simpan laporan");
+      return;
+    }
+    const activity = data.activity as KpiActivity;
+    if (editingActivity) {
+      setActivities((prev) => prev.map((item) => (item.id === activity.id ? activity : item)));
+      setEditingActivity(null);
+    } else {
+      setActivities((prev) => [activity, ...prev]);
+    }
+    setSaving(false);
+    router.refresh();
+  }
+
   async function saveActivity(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setSaving(true);
@@ -2471,6 +2557,42 @@ export function DepartmentKpiWorkspace({
               progress={activityProgress}
             />
 
+            <div className="rounded-xl border border-dashed border-line p-3 print:hidden">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <p className="text-sm font-medium">Unggah dari Excel atau Word</p>
+                  <p className="mt-1 max-w-xl text-[11px] text-ink-muted">
+                    Excel memakai template departemen. Word memakai form laporan
+                    harian marketing. Kolom yang tidak dipakai boleh dikosongkan.
+                    Kegiatan masuk ke daftar {ACTIVITY_FREQUENCY[activityFreq].toLowerCase()}.
+                  </p>
+                </div>
+                <a
+                  href={`/api/kpi/activities/template?departmentId=${encodeURIComponent(deptId)}`}
+                  className="rounded-xl border border-line px-3 py-2 text-xs font-medium hover:bg-bg-elevated"
+                >
+                  Unduh template
+                </a>
+              </div>
+              <label className="mt-3 flex cursor-pointer items-center justify-center rounded-xl bg-brand px-4 py-2.5 text-sm font-medium text-white hover:bg-brand-deep">
+                {saving ? "Mengunggah..." : "Pilih file Excel atau Word"}
+                <input
+                  type="file"
+                  accept=".xlsx,.xls,.docx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                  className="sr-only"
+                  disabled={saving || !deptId}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    if (file) void importActivityFile(file);
+                  }}
+                />
+              </label>
+              {importNote ? (
+                <p className="mt-2 text-xs text-ink-muted">{importNote}</p>
+              ) : null}
+            </div>
+
             <div className="hidden print:block print-report space-y-3">
               <div>
                 <p className="text-xs tracking-wide text-ink-muted uppercase">
@@ -2534,8 +2656,25 @@ export function DepartmentKpiWorkspace({
             </div>
 
             <div className="grid gap-4 print:hidden lg:grid-cols-[1fr_1.1fr]">
+            {dailyReportKinds(currentDept).length > 0 ? (
+              <DailyReportForm
+                key={`${editingActivity?.id ?? "new-report"}-${deptId}`}
+                kinds={dailyReportKinds(currentDept)}
+                staff={deptStaff}
+                initial={editingActivity?.detail ?? null}
+                saving={saving}
+                showCancel={Boolean(editingActivity)}
+                onCancel={() => {
+                  setEditingActivity(null);
+                  clearPendingUploads();
+                }}
+                onSubmit={(detail, assigneeStaffId) =>
+                  void saveDailyReport(detail, assigneeStaffId)
+                }
+              />
+            ) : (
             <form
-              key={`${editingActivity?.id ?? "new-activity"}-${activityFreq}`}
+              key={`${editingActivity?.id ?? "new-activity"}-${activityFreq}-${deptId}`}
               onSubmit={saveActivity}
               className="space-y-3"
             >
@@ -2551,65 +2690,81 @@ export function DepartmentKpiWorkspace({
                 placeholder="Judul kegiatan"
                 className="w-full rounded-xl border border-line bg-bg-elevated px-3 py-2"
               />
-              <select
-                name="kpiFunctionId"
-                defaultValue={editingActivity?.kpiFunctionId ?? ""}
-                className="w-full rounded-xl border border-line bg-bg-elevated px-3 py-2"
-              >
-                <option value="">Fungsi KPI (opsional)</option>
-                {functions.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.name}
-                  </option>
-                ))}
-              </select>
-              <p className="text-[11px] text-ink-muted">
-                Tautkan fungsi agar masuk skor. Untuk indikator otomatis
-                (Backup, Patch), tulis kata itu di judul kegiatan.
-              </p>
-              <select
-                name="projectId"
-                defaultValue={editingActivity?.projectId ?? ""}
-                className="w-full rounded-xl border border-line bg-bg-elevated px-3 py-2"
-              >
-                <option value="">Project terkait (opsional)</option>
-                {deptProjects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.code} — {p.title}
-                  </option>
-                ))}
-              </select>
-              <textarea
-                name="description"
-                rows={2}
-                defaultValue={editingActivity?.description ?? ""}
-                placeholder="Detail kegiatan"
-                className="w-full rounded-xl border border-line bg-bg-elevated px-3 py-2"
-              />
-              <div className="grid grid-cols-2 gap-2">
+              {hasActivityField(currentDept, "kpiFunction") ? (
+                <>
+                  <select
+                    name="kpiFunctionId"
+                    defaultValue={editingActivity?.kpiFunctionId ?? ""}
+                    className="w-full rounded-xl border border-line bg-bg-elevated px-3 py-2"
+                  >
+                    <option value="">Fungsi KPI (opsional)</option>
+                    {functions.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.name}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-[11px] text-ink-muted">
+                    Tautkan fungsi agar masuk skor. Untuk indikator otomatis
+                    (Backup, Patch), tulis kata itu di judul kegiatan.
+                  </p>
+                </>
+              ) : null}
+              {hasActivityField(currentDept, "project") ? (
                 <select
-                  name="status"
-                  defaultValue={
-                    editingActivity?.status &&
-                    editingActivity.status !== "planned"
-                      ? editingActivity.status
-                      : "in_progress"
-                  }
-                  className="rounded-xl border border-line bg-bg-elevated px-3 py-2"
+                  name="projectId"
+                  defaultValue={editingActivity?.projectId ?? ""}
+                  className="w-full rounded-xl border border-line bg-bg-elevated px-3 py-2"
                 >
-                  {Object.entries(ACTIVITY_STATUS_FORM).map(([k, v]) => (
-                    <option key={k} value={k}>
-                      {v}
+                  <option value="">Project terkait (opsional)</option>
+                  {deptProjects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.code} — {p.title}
                     </option>
                   ))}
                 </select>
-                <input
-                  name="activityDate"
-                  type="date"
-                  defaultValue={editingActivity?.activityDate ?? ""}
-                  className="rounded-xl border border-line bg-bg-elevated px-3 py-2"
+              ) : null}
+              {hasActivityField(currentDept, "description") ? (
+                <textarea
+                  name="description"
+                  rows={2}
+                  defaultValue={editingActivity?.description ?? ""}
+                  placeholder="Detail kegiatan"
+                  className="w-full rounded-xl border border-line bg-bg-elevated px-3 py-2"
                 />
-              </div>
+              ) : null}
+              {hasActivityField(currentDept, "status") ||
+              hasActivityField(currentDept, "date") ? (
+                <div className="grid grid-cols-2 gap-2">
+                  {hasActivityField(currentDept, "status") ? (
+                    <select
+                      name="status"
+                      defaultValue={
+                        editingActivity?.status &&
+                        editingActivity.status !== "planned"
+                          ? editingActivity.status
+                          : "in_progress"
+                      }
+                      className="rounded-xl border border-line bg-bg-elevated px-3 py-2"
+                    >
+                      {Object.entries(ACTIVITY_STATUS_FORM).map(([k, v]) => (
+                        <option key={k} value={k}>
+                          {v}
+                        </option>
+                      ))}
+                    </select>
+                  ) : null}
+                  {hasActivityField(currentDept, "date") ? (
+                    <input
+                      name="activityDate"
+                      type="date"
+                      defaultValue={editingActivity?.activityDate ?? ""}
+                      className="rounded-xl border border-line bg-bg-elevated px-3 py-2"
+                    />
+                  ) : null}
+                </div>
+              ) : null}
+              {hasActivityField(currentDept, "photos") ? (
               <div className="space-y-2 rounded-xl border border-dashed border-brand/40 bg-brand-soft/30 p-3">
                 <p className="text-xs font-medium text-brand-deep">
                   Foto kegiatan (bisa lebih dari 1, max 8)
@@ -2654,6 +2809,8 @@ export function DepartmentKpiWorkspace({
                   </div>
                 ) : null}
               </div>
+              ) : null}
+              {hasActivityField(currentDept, "documents") ? (
               <div className="space-y-2 rounded-xl border border-dashed border-brand/40 bg-brand-soft/30 p-3">
                 <p className="text-xs font-medium text-brand-deep">
                   Dokumen kegiatan (bisa lebih dari 1, max 8)
@@ -2708,6 +2865,8 @@ export function DepartmentKpiWorkspace({
                   </div>
                 ) : null}
               </div>
+              ) : null}
+              {hasActivityField(currentDept, "pic") ? (
               <select
                 name="assigneeStaffId"
                 defaultValue={editingActivity?.assigneeStaffId ?? ""}
@@ -2720,6 +2879,7 @@ export function DepartmentKpiWorkspace({
                   </option>
                 ))}
               </select>
+              ) : null}
               <div className="flex flex-wrap gap-2">
                 <button
                   type="submit"
@@ -2742,6 +2902,7 @@ export function DepartmentKpiWorkspace({
                 ) : null}
               </div>
             </form>
+            )}
             <div className="space-y-2">
               <div className="flex flex-wrap items-center gap-1">
                 {PROGRESS_FILTERS.map((f) => {

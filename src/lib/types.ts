@@ -41,6 +41,8 @@ export interface Department {
   name: string;
   description: string;
   active: boolean;
+  /** null atau tidak diisi = semua field kegiatan tampil. Judul selalu ada. */
+  activityFields?: string[] | null;
 }
 
 /** Kategori pilihan pada pengajuan asset IT. */
@@ -234,6 +236,85 @@ export type KpiActivityDocument = {
   name: string;
 };
 
+export type DailyReportKind = "sales" | "marketing";
+
+export type DailyReportVisit = {
+  customer: string;
+  area: string;
+  jenis: string;
+  visitNo: string;
+  status: string;
+  result: string;
+  next: string;
+};
+
+export type DailyReportContact = {
+  customer: string;
+  area: string;
+  channel: string;
+  status: string;
+  result: string;
+  next: string;
+};
+
+export type DailyReportDeal = {
+  customer: string;
+  area: string;
+  product: string;
+  qty: string;
+  omset: string;
+};
+
+export type DailyReportPlan = {
+  time: string;
+  place: string;
+  purpose: string;
+};
+
+export type DailyReportFollowUp = {
+  priority: string;
+  reason: string;
+};
+
+export type DailyReportProspect = {
+  name: string;
+  source: string;
+  plan: string;
+};
+
+/** Isian form Word laporan harian sales lapangan atau marketing. */
+export type DailyReportDetail = {
+  kind: DailyReportKind;
+  nama: string;
+  tanggal: string;
+  areaHariIni: string;
+  hariKe: string;
+  wilayah: string;
+  kota: string;
+  channelUtama: string;
+  hari: string;
+  visitAktual: string;
+  followUpAktual: string;
+  quotationAktual: string;
+  newJabodetabekAktual: string;
+  newJabodetabekName: string;
+  newLuarKotaAktual: string;
+  newLuarKotaName: string;
+  contactAktual: string;
+  leadJabodetabekAktual: string;
+  leadLuarKotaAktual: string;
+  visits: DailyReportVisit[];
+  contacts: DailyReportContact[];
+  deals: DailyReportDeal[];
+  plans: DailyReportPlan[];
+  followUps: DailyReportFollowUp[];
+  prospects: DailyReportProspect[];
+  omsetTotal: string;
+  omsetTarget: string;
+  omsetKurangHari: string;
+  omsetKurangBulan: string;
+};
+
 /** Kegiatan harian/mingguan/bulanan departemen */
 export interface KpiActivity {
   id: string;
@@ -251,6 +332,8 @@ export interface KpiActivity {
   photoUrls: string[];
   /** File dokumen kegiatan (PDF, Word, Excel, dll.) */
   documents: KpiActivityDocument[];
+  /** Isian form laporan harian sales / marketing. */
+  detail: DailyReportDetail | null;
   createdAt: string;
   updatedAt: string;
 }

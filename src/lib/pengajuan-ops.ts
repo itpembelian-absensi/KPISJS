@@ -12,7 +12,11 @@ import {
   undoPengajuanApproval,
 } from "./pengajuan-approval";
 import { fallbackApproval } from "./pengajuan-approval-view";
-import { pengajuanMenuHrefs } from "./pengajuan";
+import { getPengajuanType, pengajuanMenuHrefs } from "./pengajuan";
+import {
+  notifyPengajuanCreated,
+  notifyPengajuanFinished,
+} from "./notifications";
 import type { Pengajuan, PengajuanStatus, PengajuanType, UserRole } from "./types";
 
 type PengajuanRow = {
@@ -184,6 +188,20 @@ export function createPengajuan(input: {
     getDb().prepare(`DELETE FROM submissions WHERE id = ?`).run(id);
     throw error;
   }
+  try {
+    const def = getPengajuanType(created.type);
+    notifyPengajuanCreated({
+      id: created.id,
+      code: created.code,
+      typeLabel: def?.label ?? "Pengajuan",
+      title: created.title,
+      requesterName: created.requesterName,
+      requesterStaffId: created.requesterStaffId,
+      href: `/pengajuan/${created.type}/${created.id}`,
+    });
+  } catch {
+    // notifikasi tidak boleh menggagalkan pengajuan
+  }
   return created;
 }
 
@@ -220,6 +238,24 @@ export function reviewPengajuan(input: {
   if (!updated) return { error: "Pengajuan tidak ditemukan" };
   syncCustomerFromSubmission(updated);
   applyCustomerChange(updated);
+  if (
+    current.status === "submitted" &&
+    (updated.status === "approved" || updated.status === "rejected")
+  ) {
+    try {
+      notifyPengajuanFinished({
+        id: updated.id,
+        code: updated.code,
+        title: updated.title,
+        requesterStaffId: updated.requesterStaffId,
+        href: `/pengajuan/${updated.type}/${updated.id}`,
+        outcome: updated.status === "approved" ? "approved" : "rejected",
+        reviewedAt: updated.reviewedAt,
+      });
+    } catch {
+      // notifikasi tidak boleh menggagalkan keputusan
+    }
+  }
   return { pengajuan: updated };
 }
 

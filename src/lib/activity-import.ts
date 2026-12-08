@@ -1,0 +1,1279 @@
+import JSZip from "jszip";
+import * as XLSX from "xlsx";
+import { getDb } from "./db";
+import {
+  listKpiActivities,
+  listKpiProjects,
+  upsertKpiActivity,
+} from "./kpi-ops";
+import {
+  emptyDailyReport,
+  reportTitle as reportTitleFor,
+  SALES_REGIONS,
+  summarizeDailyReport,
+  WEEKDAYS,
+} from "./daily-report";
+import { getDepartment, listKpiFunctions, listStaff } from "./store";
+import type {
+  DailyReportDetail,
+  DailyReportKind,
+  Department,
+  KpiActivity,
+  KpiActivityFrequency,
+  KpiActivityStatus,
+  KpiFunction,
+  KpiProject,
+  StaffMember,
+} from "./types";
+
+const MAX_BYTES = 5 * 1024 * 1024;
+const MAX_ROWS = 400;
+
+export type ActivityTemplateKind = "it" | "marketing" | "generic";
+
+type Section = "daily" | "pending" | "visit" | "deal" | "plan" | "lead" | "skip";
+
+type Col =
+  | "no"
+  | "title"
+  | "company"
+  | "status"
+  | "result"
+  | "area"
+  | "kind"
+  | "visitNo"
+  | "next"
+  | "product"
+  | "qty"
+  | "amount"
+  | "time"
+  | "reason"
+  | "source"
+  | "pic"
+  | "fn"
+  | "project"
+  | "date";
+
+const FREQUENCIES: KpiActivityFrequency[] = ["daily", "weekly", "monthly"];
+
+export function activityTemplateKind(dept: {
+  code: string;
+  name: string;
+}): ActivityTemplateKind {
+  const text = `${dept.code} ${dept.name}`.toLowerCase();
+  if (
+    /(^|[^a-z])it([^a-z]|$)/.test(text) ||
+    text.includes("information technology") ||
+    text.includes("teknologi informasi")
+  ) {
+    return "it";
+  }
+  if (/market|sales|penjualan|lapangan/.test(text)) return "marketing";
+  return "generic";
+}
+
+function norm(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[.*:+/\\-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function parseDate(raw: string): string | null {
+  const s = raw.trim();
+  if (!s || /^_+$/.test(s) || s.includes("__")) return null;
+  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+  const dmy = s.match(/^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2,4})$/);
+  if (!dmy) return null;
+  let day = Number(dmy[1]);
+  let month = Number(dmy[2]);
+  let year = Number(dmy[3].length === 2 ? `20${dmy[3]}` : dmy[3]);
+  if (month > 12 && day <= 12) {
+    const swap = day;
+    day = month;
+    month = swap;
+  }
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function columnKey(header: string): Col | null {
+  const h = norm(header);
+  if (!h) return null;
+  if (h === "no") return "no";
+  if (h.includes("area customer") || h.includes("nama customer") || h.includes("nama prospek")) {
+    return "title";
+  }
+  if (h.includes("prioritas follow")) return "title";
+  if (
+    h === "activity" ||
+    h === "aktivitas" ||
+    h === "kegiatan" ||
+    h.startsWith("judul")
+  ) {
+    return "title";
+  }
+  if (h.startsWith("area")) return "area";
+  if (h.includes("company") || h.includes("perusahaan")) return "company";
+  if (h.startsWith("status")) return "status";
+  if (
+    h.includes("remark") ||
+    h.includes("catatan") ||
+    h.includes("keterangan") ||
+    h === "detail" ||
+    h.includes("hasil") ||
+    h.includes("respon")
+  ) {
+    return "result";
+  }
+  if (h.includes("next action") || h.includes("rencana pendekatan") || h.startsWith("tujuan")) {
+    return "next";
+  }
+  if (h === "jenis" || h === "channel" || h.startsWith("channel ")) return "kind";
+  if (h.includes("kunjungan")) return "visitNo";
+  if (h.includes("produk")) return "product";
+  if (h === "qty" || h.startsWith("qty ")) return "qty";
+  if (h.includes("omset")) return "amount";
+  if (h === "jam") return "time";
+  if (h.includes("alasan")) return "reason";
+  if (h.startsWith("sumber")) return "source";
+  if (h === "pic" || h.startsWith("pic ") || h.includes("penanggung")) return "pic";
+  if (h.includes("fungsi")) return "fn";
+  if (h.includes("project")) return "project";
+  if (h === "tanggal" || h === "date") return "date";
+  return null;
+}
+
+function sectionOf(text: string): Section | null {
+  const s = norm(text);
+  if (!s || s.length > 80) return null;
+  if (s.includes("pekerjaan pending") || s === "pending") return "pending";
+  if (s.includes("detail kunjungan") || s.includes("detail komunikasi")) return "visit";
+  if (s.includes("deal") || s.includes("po yang didapat") || s.includes("laporan order")) {
+    return "deal";
+  }
+  if (s.startsWith("prospek") || s.includes("prospek baru") || s.includes("prospek /")) {
+    return "lead";
+  }
+  if (s.includes("rencana besok") || s.includes("follow up customer") || s.includes("prioritas besok")) {
+    return "plan";
+  }
+  if (
+    s.includes("ringkasan") ||
+    s.includes("penilaian kpi") ||
+    s.includes("panduan skor") ||
+    s.includes("rincian target")
+  ) {
+    return "skip";
+  }
+  return null;
+}
+
+function sectionFromSheet(name: string): Section {
+  const s = norm(name);
+  if (s.includes("pending")) return "pending";
+  if (s.includes("deal") || s.includes("order")) return "deal";
+  if (s.includes("prospek") || s.includes("lead")) return "lead";
+  if (s.includes("rencana") || s.includes("follow")) return "plan";
+  if (s.includes("komunikasi") || s.includes("kunjungan") || s.includes("visit")) return "visit";
+  return "daily";
+}
+
+function looksLikeStatus(value: string): boolean {
+  const s = norm(value);
+  return /^(done|selesai|pending|berjalan|batal|cancel|cancelled|win|lost|prospect|discovery|negotiation|nego|rencana|direncanakan|planned|in progress|on progress)$/.test(
+    s,
+  );
+}
+
+function mapStatus(raw: string, fallback: KpiActivityStatus): KpiActivityStatus {
+  const s = norm(raw);
+  if (!s || !looksLikeStatus(raw)) return fallback;
+  if (/done|selesai|win|closing|closed/.test(s)) return "done";
+  if (/batal|cancel|lost|gagal/.test(s)) return "cancelled";
+  if (/rencana|plan/.test(s)) return "planned";
+  return "in_progress";
+}
+
+function fallbackStatus(section: Section): KpiActivityStatus {
+  if (section === "plan") return "planned";
+  if (section === "deal") return "done";
+  return "in_progress";
+}
+
+function isIgnoredSheet(name: string): boolean {
+  const s = norm(name);
+  return s.includes("petunjuk") || s.includes("panduan");
+}
+
+function isPlaceholder(value: string): boolean {
+  const s = value.trim();
+  if (!s) return true;
+  if (/^[_\s.\-/]+$/.test(s)) return true;
+  if (s.includes("__")) return true;
+  return false;
+}
+
+function identityLabel(text: string): "person" | "date" | "area" | null {
+  const s = norm(text);
+  if (s.startsWith("nama sales") || s.startsWith("nama staff") || s === "nama") {
+    return "person";
+  }
+  if (s === "tanggal" || s === "date") return "date";
+  if (s.startsWith("area hari")) return "area";
+  return null;
+}
+
+function isNoiseTitle(title: string): boolean {
+  const s = norm(title);
+  if (!s || /^\d+$/.test(s) || isPlaceholder(s)) return true;
+  return (
+    s.startsWith("total") ||
+    s.startsWith("target omset") ||
+    s.startsWith("kekurangan") ||
+    s.startsWith("target harian") ||
+    s === "activity" ||
+    s === "nama customer"
+  );
+}
+
+type Draft = {
+  title: string;
+  description: string;
+  status: KpiActivityStatus;
+  activityDate: string | null;
+  assigneeName: string;
+  functionName: string;
+  projectName: string;
+  detail?: DailyReportDetail | null;
+};
+
+function pushLine(lines: string[], label: string, value: string) {
+  const text = value.trim();
+  if (!text) return;
+  lines.push(label ? `${label}: ${text}` : text);
+}
+
+function cleanValue(value: string): string {
+  const text = value.trim();
+  return isPlaceholder(text) ? "" : text;
+}
+
+function isTemplateHint(value: string): boolean {
+  const s = norm(value);
+  if (!s) return true;
+  if (s.includes("senin") && s.includes("sabtu")) return true;
+  if (s.includes("jabodetabek") && s.includes("kalimantan") && s.includes("sulawesi")) {
+    return true;
+  }
+  if (s.includes("whatsapp") && s.includes("telepon")) return true;
+  return false;
+}
+
+function weekdayValue(value: string): string {
+  if (isTemplateHint(value)) return "";
+  const s = norm(value);
+  return WEEKDAYS.find((day) => s === norm(day)) ?? "";
+}
+
+function regionValue(value: string): string {
+  if (isTemplateHint(value)) return "";
+  const s = norm(value);
+  return SALES_REGIONS.find((item) => norm(item) === s) ?? "";
+}
+
+function kindFromHeading(text: string): DailyReportKind | null {
+  const s = norm(text);
+  if (!s.includes("form laporan") && !s.includes("laporan harian")) return null;
+  if (s.includes("market") || s.includes("in house")) return "marketing";
+  return "sales";
+}
+
+function blankReport(kind: DailyReportKind): DailyReportDetail {
+  const detail = emptyDailyReport(kind);
+  detail.visits = [];
+  detail.contacts = [];
+  detail.deals = [];
+  detail.plans = [];
+  detail.followUps = [];
+  detail.prospects = [];
+  return detail;
+}
+
+function finishReport(detail: DailyReportDetail): DailyReportDetail {
+  const empty = emptyDailyReport(detail.kind);
+  const visits = detail.visits.filter((item) => item.customer.trim());
+  const contacts = detail.contacts.filter((item) => item.customer.trim());
+  const deals = detail.deals.filter((item) => item.customer.trim() || item.product.trim());
+  const plans = detail.plans.filter((item) => item.place.trim() || item.purpose.trim());
+  const followUps = detail.followUps.filter((item) => item.priority.trim() || item.reason.trim());
+  const prospects = detail.prospects.filter((item) => item.name.trim());
+  return {
+    ...detail,
+    visits: visits.length ? visits : empty.visits,
+    contacts: contacts.length ? contacts : empty.contacts,
+    deals: deals.length ? deals : empty.deals,
+    plans: plans.length ? plans : empty.plans,
+    followUps: followUps.length ? followUps : empty.followUps,
+    prospects: prospects.length ? prospects : empty.prospects,
+  };
+}
+
+function readCol(
+  cells: string[],
+  columns: Partial<Record<Col, number>>,
+  key: Col,
+): string {
+  const index = columns[key];
+  if (index == null) return "";
+  return cleanValue(cells[index] ?? "");
+}
+
+function applyReportHeader(detail: DailyReportDetail, cells: string[]) {
+  for (let i = 0; i < cells.length; i += 1) {
+    const label = norm(cells[i]);
+    const value = cells[i + 1] ?? "";
+    if (!label || !value) continue;
+    if (label === "tanggal" || label === "date") {
+      const date = parseDate(value);
+      if (date) detail.tanggal = date;
+    } else if (
+      label.startsWith("nama sales") ||
+      label.startsWith("nama staff") ||
+      label === "nama"
+    ) {
+      const name = cleanValue(value);
+      if (name && !parseDate(value)) detail.nama = name;
+    } else if (label.startsWith("area hari")) {
+      const area = cleanValue(value);
+      if (area) detail.areaHariIni = area;
+    } else if (label.startsWith("hari ke")) {
+      const day = weekdayValue(value);
+      if (day) detail.hariKe = day;
+    } else if (label === "wilayah" || label.startsWith("wilayah penugasan")) {
+      const region = regionValue(value);
+      if (region) detail.wilayah = region;
+    } else if (label === "kota") {
+      const city = cleanValue(value);
+      if (city) detail.kota = city;
+    } else if (label.startsWith("channel utama")) {
+      const channel = cleanValue(value);
+      if (channel && !isTemplateHint(channel)) detail.channelUtama = channel;
+    } else if (label === "hari") {
+      const day = weekdayValue(value);
+      if (day) detail.hari = day;
+    }
+  }
+}
+
+function applyReportMetric(
+  detail: DailyReportDetail,
+  cells: string[],
+  slot: { current: "jabodetabek" | "luar" | null },
+) {
+  const metric = norm(cells[0] ?? "");
+  if (!metric || metric === "metrik" || metric.length > 80) return;
+  if (
+    cells.length < 2 &&
+    !metric.startsWith("nama customer baru") &&
+    !metric.startsWith("nama lead")
+  ) {
+    return;
+  }
+  if (metric.startsWith("nama customer baru") || metric.startsWith("nama lead")) {
+    const name = cells.slice(1).map(cleanValue).find(Boolean) ?? "";
+    if (slot.current === "luar") detail.newLuarKotaName = name;
+    else detail.newJabodetabekName = name;
+    slot.current = null;
+    return;
+  }
+  const aktual = cells.length >= 3 ? cleanValue(cells[2] ?? "") : "";
+  if (detail.kind === "marketing") {
+    if (metric.includes("kontak")) detail.contactAktual = aktual;
+    else if (metric.includes("luar")) {
+      detail.leadLuarKotaAktual = aktual;
+      slot.current = "luar";
+    } else if (metric.includes("jabodetabek") || metric.includes("lead")) {
+      detail.leadJabodetabekAktual = aktual;
+      slot.current = "jabodetabek";
+    }
+    return;
+  }
+  if (metric.includes("dikunjungi") || metric.includes("visit")) detail.visitAktual = aktual;
+  else if (metric.includes("follow")) detail.followUpAktual = aktual;
+  else if (metric.includes("quotation")) detail.quotationAktual = aktual;
+  else if (metric.includes("luar kota")) {
+    detail.newLuarKotaAktual = aktual;
+    slot.current = "luar";
+  } else if (metric.includes("jabodetabek")) {
+    detail.newJabodetabekAktual = aktual;
+    slot.current = "jabodetabek";
+  }
+}
+
+function applyOmset(detail: DailyReportDetail, cells: string[]): boolean {
+  const labels = cells.map((cell) => norm(cell));
+  const index = labels.findIndex(
+    (label) =>
+      label.startsWith("total omset") ||
+      label.startsWith("target omset") ||
+      label.startsWith("kekurangan omset"),
+  );
+  if (index < 0) return false;
+  const label = labels[index] ?? "";
+  const amount = cells.slice(index + 1).map(cleanValue).filter(Boolean).at(-1) ?? "";
+  if (label.startsWith("total omset")) detail.omsetTotal = amount;
+  else if (label.startsWith("target omset")) detail.omsetTarget = amount;
+  else if (label.includes("bulan")) detail.omsetKurangBulan = amount;
+  else detail.omsetKurangHari = amount;
+  return true;
+}
+
+function absorbReportRow(
+  detail: DailyReportDetail,
+  section: Section,
+  columns: Partial<Record<Col, number>>,
+  cells: string[],
+) {
+  if (columns.title == null) return;
+  const customer = readCol(cells, columns, "title");
+  if (section === "visit") {
+    if (!customer) return;
+    if (detail.kind === "marketing") {
+      detail.contacts.push({
+        customer,
+        area: readCol(cells, columns, "area"),
+        channel: readCol(cells, columns, "kind") || "WA/Tlp",
+        status: readCol(cells, columns, "status"),
+        result: readCol(cells, columns, "result"),
+        next: readCol(cells, columns, "next"),
+      });
+      return;
+    }
+    detail.visits.push({
+      customer,
+      area: readCol(cells, columns, "area"),
+      jenis: readCol(cells, columns, "kind") || "Visit",
+      visitNo: readCol(cells, columns, "visitNo"),
+      status: readCol(cells, columns, "status"),
+      result: readCol(cells, columns, "result"),
+      next: readCol(cells, columns, "next"),
+    });
+    return;
+  }
+  if (section === "deal") {
+    const product = readCol(cells, columns, "product");
+    if (!customer && !product) return;
+    detail.deals.push({
+      customer,
+      area: readCol(cells, columns, "area"),
+      product,
+      qty: readCol(cells, columns, "qty"),
+      omset: readCol(cells, columns, "amount"),
+    });
+    return;
+  }
+  if (section === "plan" && columns.reason != null && columns.time == null) {
+    const reason = readCol(cells, columns, "reason");
+    if (!customer && !reason) return;
+    detail.followUps.push({ priority: customer, reason });
+    return;
+  }
+  if (section === "plan") {
+    const place = customer;
+    const purpose = readCol(cells, columns, "next");
+    if (!place && !purpose) return;
+    detail.plans.push({
+      time: readCol(cells, columns, "time"),
+      place,
+      purpose,
+    });
+    return;
+  }
+  if (section === "lead") {
+    if (!customer) return;
+    detail.prospects.push({
+      name: customer,
+      source: readCol(cells, columns, "source"),
+      plan: readCol(cells, columns, "next"),
+    });
+  }
+}
+
+function titleFor(section: Section, name: string, kind: string): string {
+  const clean = name.trim();
+  if (section === "deal") return `Deal ${clean}`;
+  if (section === "plan") return `Rencana ${clean}`;
+  if (section === "lead") return `Lead baru ${clean}`;
+  if (section === "visit") {
+    const k = norm(kind);
+    if (!k || k === "visit") return `Kunjungan ${clean}`;
+    if (k.includes("wa") || k.includes("tlp") || k.includes("telepon")) {
+      return `Kontak ${clean}`;
+    }
+    return `${kind.trim()} ${clean}`;
+  }
+  return clean;
+}
+
+export function parseActivityGrid(
+  sheetName: string,
+  rows: string[][],
+): { drafts: Draft[]; warnings: string[] } {
+  const drafts: Draft[] = [];
+  const warnings: string[] = [];
+  let section = sectionFromSheet(sheetName);
+  let columns: Partial<Record<Col, number>> | null = null;
+  let reportDate: string | null = null;
+  let personName = "";
+  let headerArea = "";
+  let pendingLabel: "person" | "date" | "area" | null = null;
+  let reportTitle: string | null = null;
+  let reportDetail: DailyReportDetail | null = null;
+  const nameSlot: { current: "jabodetabek" | "luar" | null } = { current: null };
+  let captureMetrics = false;
+
+  const cellsOf = (row: string[]) => row.map((cell) => String(cell ?? "").trim());
+
+  function flushReport() {
+    if (!reportTitle || !reportDetail) {
+      reportTitle = null;
+      reportDetail = null;
+      return;
+    }
+    const detail = finishReport(reportDetail);
+    drafts.push({
+      title: reportTitle,
+      description: summarizeDailyReport(detail),
+      status: "in_progress",
+      activityDate: detail.tanggal || null,
+      assigneeName: detail.nama,
+      functionName: "",
+      projectName: "",
+      detail,
+    });
+    reportTitle = null;
+    reportDetail = null;
+  }
+
+  for (const raw of rows) {
+    const cells = cellsOf(raw);
+    const filled = cells.filter(Boolean);
+    if (filled.length === 0) continue;
+    const joined = filled.join(" ");
+    const kind = filled.length <= 2 ? kindFromHeading(joined) : null;
+    if (kind) {
+      flushReport();
+      reportTitle = reportTitleFor(kind);
+      reportDetail = blankReport(kind);
+      personName = "";
+      headerArea = "";
+      reportDate = null;
+      section = "daily";
+      columns = null;
+      pendingLabel = null;
+      nameSlot.current = null;
+      captureMetrics = false;
+      continue;
+    }
+    const banner = filled.length === 1 ? sectionOf(joined) : null;
+    if (banner === "pending") {
+      section = "pending";
+      captureMetrics = false;
+      continue;
+    }
+    if (banner) {
+      section = banner;
+      columns = null;
+      pendingLabel = null;
+      captureMetrics = banner === "skip" && norm(joined).includes("ringkasan");
+      continue;
+    }
+    if (reportDetail && (section === "skip" || section === "daily")) {
+      applyReportHeader(reportDetail, cells);
+      if (captureMetrics) applyReportMetric(reportDetail, cells, nameSlot);
+      if (reportDetail.nama) personName = reportDetail.nama;
+      if (reportDetail.tanggal) reportDate = reportDetail.tanggal;
+      if (reportDetail.areaHariIni) headerArea = reportDetail.areaHariIni;
+      continue;
+    }
+    if (reportDetail && applyOmset(reportDetail, cells)) continue;
+    if (section === "skip") continue;
+
+    if (filled.length === 1) {
+      const label = identityLabel(filled[0]);
+      if (label) {
+        pendingLabel = label;
+        continue;
+      }
+      if (pendingLabel && !isPlaceholder(filled[0])) {
+        if (pendingLabel === "date") reportDate = parseDate(filled[0]) ?? reportDate;
+        else if (pendingLabel === "person") personName = filled[0];
+        else headerArea = filled[0];
+        pendingLabel = null;
+        continue;
+      }
+    }
+
+    const header: Partial<Record<Col, number>> = {};
+    cells.forEach((cell, index) => {
+      const key = columnKey(cell);
+      if (key && header[key] == null) header[key] = index;
+    });
+    if (header.title != null && Object.keys(header).length >= 2) {
+      columns = header;
+      continue;
+    }
+
+    for (let i = 0; i < cells.length; i += 1) {
+      const label = norm(cells[i]);
+      const value = cells[i + 1] ?? "";
+      if (!label || !value) continue;
+      if (label === "tanggal" || label === "date") {
+        reportDate = parseDate(value) ?? reportDate;
+      } else if (
+        label.startsWith("nama sales") ||
+        label.startsWith("nama staff") ||
+        label === "nama"
+      ) {
+        const name = cleanValue(value);
+        if (name && !parseDate(value)) personName = name;
+      } else if (label.startsWith("area hari")) {
+        const area = cleanValue(value);
+        if (area) headerArea = area;
+      }
+    }
+
+    if (reportDetail) {
+      if (columns) absorbReportRow(reportDetail, section, columns, cells);
+      continue;
+    }
+
+    if (!columns || columns.title == null) continue;
+    const titleCell = cells[columns.title] ?? "";
+    if (isNoiseTitle(titleCell)) continue;
+
+    const statusCell = columns.status != null ? cells[columns.status] ?? "" : "";
+    const resultCell = columns.result != null ? cells[columns.result] ?? "" : "";
+    let result = resultCell;
+    if (statusCell && !looksLikeStatus(statusCell)) {
+      result = [statusCell, result].filter(Boolean).join("\n");
+    }
+    const activityKind = columns.kind != null ? cells[columns.kind] ?? "" : "";
+    const lines: string[] = [];
+    pushLine(lines, "Perusahaan", columns.company != null ? cells[columns.company] ?? "" : "");
+    pushLine(lines, "Area", columns.area != null ? cells[columns.area] ?? "" : headerArea);
+    pushLine(lines, "Jenis", activityKind);
+    pushLine(
+      lines,
+      "Kunjungan ke",
+      columns.visitNo != null ? cells[columns.visitNo] ?? "" : "",
+    );
+    pushLine(lines, "Jam", columns.time != null ? cells[columns.time] ?? "" : "");
+    pushLine(lines, "Produk", columns.product != null ? cells[columns.product] ?? "" : "");
+    pushLine(lines, "Qty", columns.qty != null ? cells[columns.qty] ?? "" : "");
+    pushLine(lines, "Omset", columns.amount != null ? cells[columns.amount] ?? "" : "");
+    pushLine(lines, "Sumber", columns.source != null ? cells[columns.source] ?? "" : "");
+    pushLine(lines, "Alasan", columns.reason != null ? cells[columns.reason] ?? "" : "");
+    pushLine(lines, "", result);
+    pushLine(lines, "Next action", columns.next != null ? cells[columns.next] ?? "" : "");
+
+    const rowDate =
+      columns.date != null ? parseDate(cells[columns.date] ?? "") : null;
+    const rowTitle = titleFor(section, titleCell, activityKind);
+    const description = lines.join("\n");
+    drafts.push({
+      title: rowTitle,
+      description,
+      status: mapStatus(statusCell, fallbackStatus(section)),
+      activityDate: rowDate ?? reportDate,
+      assigneeName:
+        (columns.pic != null ? cells[columns.pic] ?? "" : "") || personName,
+      functionName: columns.fn != null ? cells[columns.fn] ?? "" : "",
+      projectName: columns.project != null ? cells[columns.project] ?? "" : "",
+    });
+    if (drafts.length > MAX_ROWS) {
+      warnings.push(`Hanya ${MAX_ROWS} baris pertama yang dibaca.`);
+      break;
+    }
+  }
+
+  flushReport();
+  return { drafts, warnings };
+}
+
+function decodeXml(text: string): string {
+  return text
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'");
+}
+
+function tagBoundary(char: string | undefined): boolean {
+  return (
+    char === ">" ||
+    char === " " ||
+    char === "/" ||
+    char === "\t" ||
+    char === "\n" ||
+    char === "\r"
+  );
+}
+
+/** Cocokkan tag Word utuh. `<w:p` tidak boleh ikut menangkap `<w:pPr`. */
+function indexOfTag(xml: string, tag: string, from: number, closing = false): number {
+  const needle = closing ? `</${tag}` : `<${tag}`;
+  let i = from;
+  while (i < xml.length) {
+    const found = xml.indexOf(needle, i);
+    if (found < 0) return -1;
+    if (tagBoundary(xml[found + needle.length])) return found;
+    i = found + 1;
+  }
+  return -1;
+}
+
+function findTagEnd(xml: string, start: number, tag: string): number {
+  const openEnd = xml.indexOf(">", start);
+  if (openEnd < 0) return xml.length;
+  if (xml[openEnd - 1] === "/") return openEnd + 1;
+
+  let depth = 0;
+  let i = start;
+  while (i < xml.length) {
+    const nextOpen = indexOfTag(xml, tag, i, false);
+    const nextClose = indexOfTag(xml, tag, i, true);
+    if (nextClose < 0) return xml.length;
+    if (nextOpen >= 0 && nextOpen < nextClose) {
+      depth += 1;
+      i = nextOpen + tag.length + 1;
+    } else {
+      depth -= 1;
+      const closeEnd = xml.indexOf(">", nextClose);
+      i = closeEnd >= 0 ? closeEnd + 1 : nextClose + tag.length + 3;
+      if (depth === 0) return i;
+    }
+  }
+  return xml.length;
+}
+
+function paragraphText(xml: string): string {
+  const parts: string[] = [];
+  const re = /<w:t\b[^>]*>([\s\S]*?)<\/w:t>|<w:tab\/>|<w:br\/>/g;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(xml))) {
+    parts.push(match[1] == null ? " " : decodeXml(match[1]));
+  }
+  return parts.join("").replace(/\s+/g, " ").trim();
+}
+
+function tableToRows(xml: string): string[][] {
+  const rows: string[][] = [];
+  let i = 0;
+  while (i < xml.length) {
+    const tr = indexOfTag(xml, "w:tr", i);
+    if (tr < 0) break;
+    const trEnd = findTagEnd(xml, tr, "w:tr");
+    const rowXml = xml.slice(tr, trEnd);
+    const cells: string[] = [];
+    let c = 0;
+    while (c < rowXml.length) {
+      const tc = indexOfTag(rowXml, "w:tc", c);
+      if (tc < 0) break;
+      const tcEnd = findTagEnd(rowXml, tc, "w:tc");
+      cells.push(paragraphText(rowXml.slice(tc, tcEnd)));
+      c = tcEnd;
+    }
+    rows.push(cells);
+    i = trEnd;
+  }
+  return rows;
+}
+
+/** Urutan paragraf dan tabel di dokumen Word, supaya parser yang sama dengan Excel bisa membaca form. */
+export function docxToGrid(xml: string): string[][] {
+  const bodyStart = xml.indexOf("<w:body");
+  const body = bodyStart >= 0 ? xml.slice(bodyStart) : xml;
+  const rows: string[][] = [];
+  let i = 0;
+  while (i < body.length) {
+    const paragraph = indexOfTag(body, "w:p", i);
+    const table = indexOfTag(body, "w:tbl", i);
+    if (paragraph < 0 && table < 0) break;
+    if (table >= 0 && (paragraph < 0 || table < paragraph)) {
+      const end = findTagEnd(body, table, "w:tbl");
+      rows.push(...tableToRows(body.slice(table, end)));
+      i = end;
+      continue;
+    }
+    const end = findTagEnd(body, paragraph, "w:p");
+    const text = paragraphText(body.slice(paragraph, end));
+    if (text) rows.push([text]);
+    i = end;
+  }
+  return rows;
+}
+
+export async function readDocxGrid(buffer: Buffer): Promise<string[][]> {
+  const zip = await JSZip.loadAsync(buffer);
+  const file = zip.file("word/document.xml");
+  if (!file) throw new Error("File Word tidak berisi dokumen");
+  return docxToGrid(await file.async("string"));
+}
+
+function sheetRows(sheet: XLSX.WorkSheet): string[][] {
+  return XLSX.utils.sheet_to_json(sheet, {
+    header: 1,
+    raw: false,
+    defval: "",
+    blankrows: false,
+  }) as string[][];
+}
+
+function matchByName<T extends { name: string }>(
+  items: T[],
+  raw: string,
+): T | null {
+  const needle = norm(raw);
+  if (!needle) return null;
+  return (
+    items.find((item) => norm(item.name) === needle) ??
+    items.find((item) => norm(item.name).includes(needle) || needle.includes(norm(item.name))) ??
+    null
+  );
+}
+
+function matchProject(projects: KpiProject[], raw: string): KpiProject | null {
+  const needle = norm(raw);
+  if (!needle) return null;
+  return (
+    projects.find((item) => norm(item.code) === needle || norm(item.title) === needle) ??
+    projects.find(
+      (item) => norm(item.title).includes(needle) || needle.includes(norm(item.code)),
+    ) ??
+    null
+  );
+}
+
+export function importActivitiesFromExcel(
+  buffer: Buffer,
+  input: {
+    departmentId: string;
+    frequency?: string | null;
+  },
+): {
+  activities: KpiActivity[];
+  skipped: number;
+  warnings: string[];
+  error?: string;
+} {
+  if (buffer.length > MAX_BYTES) {
+    return {
+      activities: [],
+      skipped: 0,
+      warnings: [],
+      error: "File terlalu besar. Maksimal 5MB.",
+    };
+  }
+  const department = getDepartment(input.departmentId);
+  if (!department) {
+    return {
+      activities: [],
+      skipped: 0,
+      warnings: [],
+      error: "Departemen tidak ditemukan",
+    };
+  }
+  const frequency = FREQUENCIES.includes(input.frequency as KpiActivityFrequency)
+    ? (input.frequency as KpiActivityFrequency)
+    : "daily";
+
+  let workbook: XLSX.WorkBook;
+  try {
+    workbook = XLSX.read(buffer, { type: "buffer", cellDates: false });
+  } catch {
+    return {
+      activities: [],
+      skipped: 0,
+      warnings: [],
+      error: "File Excel tidak bisa dibaca. Simpan sebagai .xlsx lalu unggah lagi.",
+    };
+  }
+
+  const warnings: string[] = [];
+  const drafts: Draft[] = [];
+  for (const name of workbook.SheetNames) {
+    if (isIgnoredSheet(name)) continue;
+    const parsed = parseActivityGrid(name, sheetRows(workbook.Sheets[name]));
+    drafts.push(...parsed.drafts);
+    warnings.push(...parsed.warnings);
+    if (drafts.length >= MAX_ROWS) break;
+  }
+  if (drafts.length === 0) {
+    return emptyImport(warnings);
+  }
+  return saveActivityDrafts(drafts, warnings, department, frequency);
+}
+
+export async function importActivitiesFromUpload(
+  buffer: Buffer,
+  filename: string,
+  input: {
+    departmentId: string;
+    frequency?: string | null;
+  },
+): Promise<{
+  activities: KpiActivity[];
+  skipped: number;
+  warnings: string[];
+  error?: string;
+}> {
+  const name = filename.toLowerCase();
+  if (name.endsWith(".docx")) return importActivitiesFromWord(buffer, input);
+  return importActivitiesFromExcel(buffer, input);
+}
+
+async function importActivitiesFromWord(
+  buffer: Buffer,
+  input: {
+    departmentId: string;
+    frequency?: string | null;
+  },
+): Promise<{
+  activities: KpiActivity[];
+  skipped: number;
+  warnings: string[];
+  error?: string;
+}> {
+  if (buffer.length > MAX_BYTES) {
+    return {
+      activities: [],
+      skipped: 0,
+      warnings: [],
+      error: "File terlalu besar. Maksimal 5MB.",
+    };
+  }
+  const department = getDepartment(input.departmentId);
+  if (!department) {
+    return {
+      activities: [],
+      skipped: 0,
+      warnings: [],
+      error: "Departemen tidak ditemukan",
+    };
+  }
+  const frequency = FREQUENCIES.includes(input.frequency as KpiActivityFrequency)
+    ? (input.frequency as KpiActivityFrequency)
+    : "daily";
+  let rows: string[][];
+  try {
+    rows = await readDocxGrid(buffer);
+  } catch {
+    return {
+      activities: [],
+      skipped: 0,
+      warnings: [],
+      error: "File Word tidak bisa dibaca. Simpan sebagai .docx lalu unggah lagi.",
+    };
+  }
+  const parsed = parseActivityGrid("Dokumen", rows);
+  if (parsed.drafts.length === 0) return emptyImport(parsed.warnings);
+  return saveActivityDrafts(parsed.drafts, parsed.warnings, department, frequency);
+}
+
+function emptyImport(warnings: string[]) {
+  return {
+    activities: [] as KpiActivity[],
+    skipped: 0,
+    warnings,
+    error:
+      "Tidak ada baris kegiatan. Isi minimal judul atau nama customer. Kolom lain boleh dikosongkan.",
+  };
+}
+
+function saveActivityDrafts(
+  drafts: Draft[],
+  warnings: string[],
+  department: Department,
+  frequency: KpiActivityFrequency,
+) {
+  const staff = listStaff().filter(
+    (item) => item.active && item.departmentId === department.id,
+  );
+  const functions = listKpiFunctions(true, department.id);
+  const projects = listKpiProjects(department.id);
+  const existing = new Set(
+    listKpiActivities(department.id).map((item) =>
+      duplicateKey(item.title, item.activityDate, item.status, item.frequency),
+    ),
+  );
+  const seen = new Set<string>();
+  let skipped = 0;
+  const ready: Array<Parameters<typeof upsertKpiActivity>[0]> = [];
+
+  for (const draft of drafts.slice(0, MAX_ROWS)) {
+    const assignee = resolveStaff(staff, draft.assigneeName, warnings);
+    const kpiFunction = resolveFunction(functions, draft.functionName, warnings);
+    const project = resolveProject(projects, draft.projectName, warnings);
+    const key = duplicateKey(draft.title, draft.activityDate, draft.status, frequency);
+    if (existing.has(key) || seen.has(key)) {
+      skipped += 1;
+      continue;
+    }
+    seen.add(key);
+    ready.push({
+      title: draft.title,
+      departmentId: department.id,
+      description: draft.description,
+      status: draft.status,
+      frequency,
+      activityDate: draft.activityDate,
+      assigneeStaffId: assignee?.id ?? null,
+      kpiFunctionId: kpiFunction?.id ?? null,
+      projectId: project?.id ?? null,
+      ...(draft.detail ? { detail: draft.detail } : {}),
+    });
+  }
+
+  if (ready.length === 0) {
+    return {
+      activities: [] as KpiActivity[],
+      skipped,
+      warnings,
+      error: "Semua baris sudah ada, tidak ada kegiatan baru.",
+    };
+  }
+
+  try {
+    const activities = getDb().transaction(() => {
+      const saved: KpiActivity[] = [];
+      for (const row of ready) {
+        const result = upsertKpiActivity(row);
+        if ("error" in result) throw new Error(result.error);
+        saved.push(result);
+      }
+      return saved;
+    })();
+    return { activities, skipped, warnings };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Gagal menyimpan kegiatan";
+    return { activities: [] as KpiActivity[], skipped, warnings, error: message };
+  }
+}
+
+function duplicateKey(
+  title: string,
+  date: string | null,
+  status: string,
+  frequency: string,
+): string {
+  return `${norm(title)}|${date ?? ""}|${status}|${frequency}`;
+}
+
+function resolveStaff(
+  staff: StaffMember[],
+  name: string,
+  warnings: string[],
+): StaffMember | null {
+  if (!name.trim()) return null;
+  const found = matchByName(staff, name);
+  if (!found && !warnings.some((item) => item.includes(name))) {
+    warnings.push(`PIC "${name}" tidak ditemukan di departemen ini, dikosongkan.`);
+  }
+  return found;
+}
+
+function resolveFunction(
+  functions: KpiFunction[],
+  name: string,
+  warnings: string[],
+): KpiFunction | null {
+  if (!name.trim()) return null;
+  const found = matchByName(functions, name);
+  if (!found && !warnings.some((item) => item.includes(name))) {
+    warnings.push(`Fungsi KPI "${name}" tidak dikenali, dikosongkan.`);
+  }
+  return found;
+}
+
+function resolveProject(
+  projects: KpiProject[],
+  name: string,
+  warnings: string[],
+): KpiProject | null {
+  if (!name.trim()) return null;
+  const found = matchProject(projects, name);
+  if (!found && !warnings.some((item) => item.includes(name))) {
+    warnings.push(`Project "${name}" tidak dikenali, dikosongkan.`);
+  }
+  return found;
+}
+
+function aoa(rows: string[][]): XLSX.WorkSheet {
+  return XLSX.utils.aoa_to_sheet(rows);
+}
+
+export function buildActivityImportTemplate(kind: ActivityTemplateKind): Buffer {
+  const wb = XLSX.utils.book_new();
+  if (kind === "it") {
+    XLSX.utils.book_append_sheet(wb, aoa(itRows()), "Activity Daily");
+  } else if (kind === "marketing") {
+    XLSX.utils.book_append_sheet(wb, aoa(salesVisitRows()), "Sales Kunjungan");
+    XLSX.utils.book_append_sheet(wb, aoa(dealRows("Nama Sales")), "Sales Deal");
+    XLSX.utils.book_append_sheet(wb, aoa(salesPlanRows()), "Sales Rencana");
+    XLSX.utils.book_append_sheet(wb, aoa(marketingContactRows()), "Marketing Komunikasi");
+    XLSX.utils.book_append_sheet(wb, aoa(dealRows("Nama Staff")), "Marketing Deal");
+    XLSX.utils.book_append_sheet(wb, aoa(marketingPlanRows()), "Marketing Rencana");
+  } else {
+    XLSX.utils.book_append_sheet(wb, aoa(genericRows()), "Kegiatan");
+  }
+  XLSX.utils.book_append_sheet(wb, aoa(guideRows(kind)), "Petunjuk");
+  return XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer;
+}
+
+export function templateFilename(kind: ActivityTemplateKind, dept: Department): string {
+  const slug = dept.code.toLowerCase().replace(/[^a-z0-9]+/g, "-") || kind;
+  return `template-kegiatan-${slug}.xlsx`;
+}
+
+function blank(count: number, width: number): string[][] {
+  return Array.from({ length: count }, (_, index) => {
+    const row = Array.from({ length: width }, () => "");
+    row[0] = String(index + 1);
+    return row;
+  });
+}
+
+function itRows(): string[][] {
+  return [
+    ["Activity Daily"],
+    ["Date", ""],
+    ["No", "Activity", "Company", "Status", "Remarks"],
+    ...blank(8, 5),
+    ["Pekerjaan Pending"],
+    ...blank(8, 5),
+  ];
+}
+
+function salesVisitRows(): string[][] {
+  return [
+    ["FORM LAPORAN HARIAN -- SALES LAPANGAN"],
+    ["Nama Sales", "", "Tanggal", ""],
+    ["Area Hari Ini", "", "Wilayah", "", "Kota", ""],
+    [],
+    ["B. DETAIL KUNJUNGAN"],
+    [
+      "Nama Customer",
+      "Area",
+      "Jenis",
+      "Kunjungan Ke",
+      "Status Saat Ini",
+      "Hasil / Respon Customer",
+      "Next Action",
+    ],
+    ...Array.from({ length: 8 }, () => ["", "", "Visit", "", "", "", ""]),
+  ];
+}
+
+function dealRows(nameLabel: string): string[][] {
+  return [
+    ["C. DEAL / PO YANG DIDAPAT"],
+    [nameLabel, "", "Tanggal", ""],
+    ["No", "Nama Customer", "Area", "Produk Terjual", "Qty", "Omset (Rp)"],
+    ...blank(6, 6),
+  ];
+}
+
+function salesPlanRows(): string[][] {
+  return [
+    ["D. RENCANA BESOK"],
+    ["Nama Sales", "", "Tanggal", ""],
+    ["Jam", "Area / Customer", "Tujuan Kunjungan"],
+    ["08:00", "", ""],
+    ["10:00", "", ""],
+    ["13:00", "", ""],
+    ["15:00", "", ""],
+  ];
+}
+
+function marketingContactRows(): string[][] {
+  return [
+    ["FORM LAPORAN HARIAN -- MARKETING / IN-HOUSE SALES"],
+    ["Nama Staff", "", "Tanggal", "", "Channel Utama", ""],
+    [],
+    ["B. DETAIL KOMUNIKASI"],
+    [
+      "Nama Customer",
+      "Area",
+      "Channel",
+      "Status Saat Ini",
+      "Hasil / Respon Customer",
+      "Next Action",
+    ],
+    ...Array.from({ length: 10 }, () => ["", "", "", "", "", ""]),
+  ];
+}
+
+function marketingPlanRows(): string[][] {
+  return [
+    ["D. RENCANA BESOK"],
+    ["Nama Staff", "", "Tanggal", ""],
+    ["Follow-up Customer Existing"],
+    ["Prioritas Follow-up", "Alasan / Target"],
+    ["", ""],
+    ["", ""],
+    ["", ""],
+    ["Prospek Baru"],
+    ["No", "Nama Prospek Baru", "Sumber", "Rencana Pendekatan"],
+    ...blank(3, 4),
+  ];
+}
+
+function genericRows(): string[][] {
+  return [
+    ["Tanggal", ""],
+    [
+      "Judul",
+      "Detail",
+      "Status",
+      "Tanggal",
+      "PIC",
+      "Fungsi KPI",
+      "Project",
+      "Perusahaan",
+    ],
+    ...Array.from({ length: 12 }, () => ["", "", "", "", "", "", "", ""]),
+  ];
+}
+
+function guideRows(kind: ActivityTemplateKind): string[][] {
+  const lines = [
+    "Kolom yang tidak dipakai boleh dikosongkan.",
+    "Baris tanpa judul atau nama customer diabaikan.",
+    "Status boleh Done/Selesai, Pending/Berjalan, atau Batal. Kosong = mengikuti bagian (pending, rencana, atau deal).",
+    "Foto, dokumen, fungsi KPI, project, dan PIC boleh kosong.",
+    "PIC, fungsi, dan project diisi nama yang sudah ada di departemen. Jika tidak ketemu, kegiatan tetap masuk tanpa tautan itu.",
+    "Mengunggah file yang sama dua kali tidak membuat kegiatan dobel.",
+  ];
+  if (kind === "it") {
+    lines.push(
+      "Template IT: isi Activity. Company, Status, dan Remarks boleh kosong. Bagian Pekerjaan Pending masuk sebagai kegiatan berjalan.",
+    );
+  } else if (kind === "marketing") {
+    lines.push(
+      "Template marketing mengikuti form sales lapangan dan marketing in-house. Sheet yang tidak dipakai biarkan kosong.",
+    );
+    lines.push(
+      "Status saat ini: PROSPECT, DISCOVERY, NEGOTIATION, WIN, atau LOST. WIN = selesai, LOST = batal.",
+    );
+  } else {
+    lines.push(
+      "Template umum: wajib isi Judul. Detail, status, tanggal, PIC, fungsi, project, dan perusahaan boleh kosong.",
+    );
+  }
+  return lines.map((line) => [line]);
+}
