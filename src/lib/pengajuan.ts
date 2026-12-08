@@ -211,14 +211,14 @@ export const PENGAJUAN_TYPES: PengajuanTypeDef[] = [
         label: "Kode customer",
         kind: "text",
         required: true,
-        placeholder: "Pilih dari master customer",
+        placeholder: "Ketik kode customer, mis. TO001",
       },
       {
         key: "namaCustomer",
         label: "Nama customer",
         kind: "text",
         required: true,
-        placeholder: "Nama yang sekarang tercatat",
+        placeholder: "Ketik nama customer yang tercatat",
       },
       {
         key: "limitLama",

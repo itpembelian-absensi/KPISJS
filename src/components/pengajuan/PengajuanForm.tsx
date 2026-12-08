@@ -250,6 +250,7 @@ export function PengajuanForm({
   const [jenisDataName, setJenisDataName] = useState("");
   const [pickedCode, setPickedCode] = useState("");
   const [currentData, setCurrentData] = useState({
+    kodeCustomer: "",
     namaCustomer: "",
     limitLama: "",
     topLama: "",
@@ -311,6 +312,7 @@ export function PengajuanForm({
     const customer = customers?.find((item) => item.code === code);
     if (!customer) {
       setCurrentData({
+        kodeCustomer: "",
         namaCustomer: "",
         limitLama: "",
         topLama: "",
@@ -319,6 +321,7 @@ export function PengajuanForm({
       return;
     }
     setCurrentData({
+      kodeCustomer: customer.code,
       namaCustomer: customer.name,
       limitLama: customer.creditLimit,
       topLama: customer.termOfPayment,
@@ -441,8 +444,42 @@ export function PengajuanForm({
             key={field.key}
             className={field.wide || field.kind === "textarea" ? "md:col-span-2" : ""}
           >
-            {(def.type === "customer_ubah" && field.key === "kodeCustomer") ||
-            (def.type === "void" && field.key === "namaCustomer") ? (
+            {def.type === "customer_ubah" && field.key === "kodeCustomer" ? (
+              <div className="space-y-2">
+                {customers && customers.length > 0 ? (
+                  <label className="block">
+                    <span className="text-xs font-medium tracking-wide text-ink-muted uppercase">
+                      Pilih dari master customer (opsional)
+                    </span>
+                    <select
+                      value={pickedCode}
+                      onChange={(e) => pickCustomer(e.target.value)}
+                      className={inputClass}
+                    >
+                      <option value="">
+                        Ketik manual di bawah, atau pilih customer...
+                      </option>
+                      {customers.map((customer) => (
+                        <option key={customer.code} value={customer.code}>
+                          {customer.code} — {customer.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : null}
+                <FieldControl
+                  field={field}
+                  value={currentData.kodeCustomer}
+                  onValue={(next) => {
+                    const matched = customers?.find(
+                      (item) => item.code.toLowerCase() === next.trim().toLowerCase(),
+                    );
+                    setPickedCode(matched ? matched.code : "");
+                    setCurrentData((prev) => ({ ...prev, kodeCustomer: next }));
+                  }}
+                />
+              </div>
+            ) : def.type === "void" && field.key === "namaCustomer" ? (
               <label className="block">
                 <span className="text-xs font-medium tracking-wide text-ink-muted uppercase">
                   {field.label}
@@ -470,10 +507,7 @@ export function PengajuanForm({
             ) : (
               <FieldControl
                 field={field}
-                readOnly={
-                  (def.type === "customer_ubah" && field.key === "namaCustomer") ||
-                  (def.type === "perubahan" && field.key === "identitas")
-                }
+                readOnly={def.type === "perubahan" && field.key === "identitas"}
                 value={
                   def.type === "perubahan" && field.key === "identitas"
                     ? codePreview
