@@ -7,6 +7,7 @@ import { canAccessMenu, SESSION_COOKIE } from "@/lib/auth";
 import { ocrImage } from "@/lib/fleet-ocr";
 import {
   filterFleetReports,
+  rowsForExport,
   type FleetFilter,
 } from "@/lib/fleet-filter";
 import { fleetPdf } from "@/lib/fleet-rekap-pdf";
@@ -42,6 +43,7 @@ function fleetFilterFrom(req: NextRequest): FleetFilter {
     nopol: read("nopol"),
     sopir: read("sopir"),
     urut: read("urut"),
+    isi: read("isi") === "sisa" ? "sisa" : "penuh",
   };
 }
 
@@ -63,13 +65,14 @@ export async function GET(req: NextRequest) {
   const format = req.nextUrl.searchParams.get("format");
   if (format === "xlsx" || format === "pdf") {
     const filter = fleetFilterFrom(req);
-    const rows = filterFleetReports(snapshot.rows, filter);
+    const rows = rowsForExport(filterFleetReports(snapshot.rows, filter), filter.isi ?? "penuh");
+    const suffix = filter.isi === "sisa" ? "-belum" : "";
     if (format === "pdf") {
       const buffer = await fleetPdf(rows, filter);
       return new NextResponse(new Uint8Array(buffer), {
         headers: {
           "Content-Type": "application/pdf",
-          "Content-Disposition": 'attachment; filename="rekapan.pdf"',
+          "Content-Disposition": `attachment; filename="rekapan${suffix}.pdf"`,
         },
       });
     }
@@ -78,7 +81,7 @@ export async function GET(req: NextRequest) {
       headers: {
         "Content-Type":
           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "Content-Disposition": 'attachment; filename="rekapan.xlsx"',
+        "Content-Disposition": `attachment; filename="rekapan${suffix}.xlsx"`,
       },
     });
   }

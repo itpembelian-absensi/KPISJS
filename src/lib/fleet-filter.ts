@@ -33,6 +33,8 @@ export type FleetFilter = {
   nopol?: string;
   sopir?: string;
   urut?: string;
+  /** penuh = semua kendala. sisa = yang belum dicentang saja. */
+  isi?: "penuh" | "sisa";
 };
 
 export function filterFleetReports(
@@ -90,6 +92,33 @@ export function issueItems(issue: string): Array<{ key: string; text: string }> 
 export function openIssueCount(issue: string, done: string[]): number {
   const handled = new Set(done);
   return issueItems(issue).filter((item) => !handled.has(item.key)).length;
+}
+
+/** Kendala yang belum dicentang, dinomori ulang. */
+export function openIssues(issue: string, done: string[]): string {
+  const handled = new Set(done);
+  return issueItems(issue)
+    .filter((item) => !handled.has(item.key))
+    .map((item, index) => {
+      const body = item.text.replace(/^\d+(?:\.\d+)*[.)]\s*/, "").trim();
+      return `${index + 1}. ${body}`;
+    })
+    .join("\n");
+}
+
+/** `sisa` hanya menyisakan laporan yang masih punya kendala belum dicentang. */
+export function rowsForExport(
+  rows: FleetReport[],
+  scope: "penuh" | "sisa",
+): FleetReport[] {
+  if (scope !== "sisa") return rows;
+  return rows
+    .map((row) => ({
+      ...row,
+      issue: openIssues(row.issue, row.issueDone),
+      issueDone: [],
+    }))
+    .filter((row) => row.issue.trim());
 }
 
 export function issueWithStatus(issue: string, done: string[]): string {

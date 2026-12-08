@@ -52,6 +52,7 @@ export function RekapanClient({ initial }: { initial: FleetSnapshot }) {
   const [urut, setUrut] = useState<SortKey>("tanggal-desc");
   const [page, setPage] = useState(1);
   const [layar, setLayar] = useState<"kendala" | "tambah">("kendala");
+  const [isiEkspor, setIsiEkspor] = useState<"penuh" | "sisa">("penuh");
 
   const plates = useMemo(() => {
     const values = new Set(
@@ -73,6 +74,7 @@ export function RekapanClient({ initial }: { initial: FleetSnapshot }) {
     if (sampai) params.set("sampai", sampai);
     if (nopol) params.set("nopol", nopol);
     if (sopir) params.set("sopir", sopir);
+    if (isiEkspor === "sisa") params.set("isi", "sisa");
     return `/api/kpi/rekapan?${params}`;
   }
 
@@ -338,7 +340,18 @@ export function RekapanClient({ initial }: { initial: FleetSnapshot }) {
                   Centang kendala yang sudah ditangani.
                 </p>
               </div>
-              <div className="flex shrink-0 gap-2 text-sm">
+              <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 text-sm">
+                <select
+                  value={isiEkspor}
+                  onChange={(event) =>
+                    setIsiEkspor(event.target.value === "sisa" ? "sisa" : "penuh")
+                  }
+                  aria-label="Isi export"
+                  className="rounded-lg border border-line bg-surface px-2 py-1.5"
+                >
+                  <option value="penuh">Semua</option>
+                  <option value="sisa">Belum dikerjakan</option>
+                </select>
                 <a
                   href={exportHref("xlsx")}
                   className="rounded-lg bg-brand px-3 py-1.5 font-medium text-white"

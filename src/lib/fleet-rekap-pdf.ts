@@ -31,6 +31,7 @@ export function fleetFilterLabel(filter: FleetFilter): string {
   }
   if (filter.nopol) parts.push(`No pol ${filter.nopol}`);
   if (filter.sopir) parts.push(`Sopir ${filter.sopir}`);
+  if (filter.isi === "sisa") parts.push("Kendala belum dikerjakan");
   return parts.join(" · ") || "Semua laporan";
 }
 
