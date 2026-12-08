@@ -73,15 +73,16 @@ export async function POST(req: NextRequest) {
   }
 
   if (def.type === "customer_ubah") {
-    const master = getCustomerByCode(parsed.payload.kodeCustomer || "");
-    if (!master) {
-      return NextResponse.json(
-        { error: "Kode customer tidak ada di master customer" },
-        { status: 400 },
-      );
+    const kodeInput = (parsed.payload.kodeCustomer || "").trim();
+    const master = getCustomerByCode(kodeInput);
+    if (master) {
+      parsed.payload.kodeCustomer = master.code;
+      if (!parsed.payload.namaCustomer?.trim()) {
+        parsed.payload.namaCustomer = master.name;
+      }
+    } else {
+      parsed.payload.kodeCustomer = kodeInput;
     }
-    parsed.payload.kodeCustomer = master.code;
-    parsed.payload.namaCustomer = master.name;
   }
 
   if (def.type === "void" && parsed.payload.namaCustomer) {
