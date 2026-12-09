@@ -86,3 +86,4 @@ src/
 │   └── types.ts   # TypeScript type definitions
 └── middleware.ts  # Auth middleware
 ```
+<!-- push verification -->
