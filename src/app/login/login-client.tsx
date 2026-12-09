@@ -1,6 +1,6 @@
 "use client";
 
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { FormEvent, Suspense, useState } from "react";
 import { getSafeRedirect } from "@/lib/auth";
 
@@ -39,7 +39,6 @@ function LoginForm({
   companyName: string;
   appTitle: string;
 }) {
-  const router = useRouter();
   const params = useSearchParams();
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -50,24 +49,31 @@ function LoginForm({
     setLoading(true);
     setError(null);
     const fd = new FormData(e.currentTarget);
-    const res = await fetch("/api/auth/login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        username: fd.get("username"),
-        password: fd.get("password"),
-      }),
-    });
-    const data = await res.json();
-    setLoading(false);
-    if (!res.ok) {
-      setError(data.error || "Login gagal");
-      return;
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: fd.get("username"),
+          password: fd.get("password"),
+        }),
+        signal: AbortSignal.timeout(20000),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        error?: string;
+        home?: string;
+      } | null;
+      if (!res.ok || !data || data.error) {
+        setError(data?.error || "Masuk gagal. Coba sekali lagi.");
+        setLoading(false);
+        return;
+      }
+      const home = typeof data.home === "string" ? data.home : "/";
+      window.location.assign(resolveDestination(params, home));
+    } catch {
+      setError("Server belum menjawab. Coba lagi.");
+      setLoading(false);
     }
-    const home = typeof data.home === "string" ? data.home : "/";
-    const destination = resolveDestination(params, home);
-    router.push(destination);
-    router.refresh();
   }
 
   return (

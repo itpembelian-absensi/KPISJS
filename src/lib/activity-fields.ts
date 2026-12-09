@@ -67,9 +67,6 @@ export function suggestedActivityFields(department: {
   ) {
     return ACTIVITY_FIELD_PRESETS.find((preset) => preset.id === "it")!.fields;
   }
-  if (/market|sales|penjualan|lapangan/.test(text)) {
-    return ACTIVITY_FIELD_PRESETS.find((preset) => preset.id === "marketing")!.fields;
-  }
   return ACTIVITY_FIELD_PRESETS.find((preset) => preset.id === "semua")!.fields;
 }
 

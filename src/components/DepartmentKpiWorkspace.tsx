@@ -6,9 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ActivityPhotoSlider } from "@/components/ActivityPhotoSlider";
 import { ActivityDocumentList } from "@/components/ActivityDocumentList";
 import { ActivityExportBar } from "@/components/ActivityExportBar";
-import { DailyReportForm } from "@/components/DailyReportForm";
 import { hasActivityField } from "@/lib/activity-fields";
-import { dailyReportKinds, reportTitle, summarizeDailyReport } from "@/lib/daily-report";
 import { WaReportWorkspace } from "@/components/WaReportWorkspace";
 import {
   frequencyExportLabel,
@@ -65,7 +63,6 @@ import { buildFunctionScoreFormula } from "@/lib/score-formula";
 import type {
   Agent,
   AttendancePeriodSummary,
-  DailyReportDetail,
   Department,
   ItMember,
   KpiActivity,
@@ -1774,44 +1771,6 @@ export function DepartmentKpiWorkspace({
     }
   }
 
-  async function saveDailyReport(
-    detail: DailyReportDetail,
-    assigneeStaffId: string | null,
-  ) {
-    setSaving(true);
-    setError(null);
-    const res = await fetch("/api/kpi/activities", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        id: editingActivity?.id,
-        title: reportTitle(detail.kind),
-        departmentId: deptId,
-        description: summarizeDailyReport(detail),
-        status: "in_progress",
-        frequency: activityFreq,
-        assigneeStaffId,
-        activityDate: detail.tanggal || null,
-        detail,
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setSaving(false);
-      setError(data.error || "Gagal simpan laporan");
-      return;
-    }
-    const activity = data.activity as KpiActivity;
-    if (editingActivity) {
-      setActivities((prev) => prev.map((item) => (item.id === activity.id ? activity : item)));
-      setEditingActivity(null);
-    } else {
-      setActivities((prev) => [activity, ...prev]);
-    }
-    setSaving(false);
-    router.refresh();
-  }
-
   async function saveActivity(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setSaving(true);
@@ -2562,9 +2521,9 @@ export function DepartmentKpiWorkspace({
                 <div>
                   <p className="text-sm font-medium">Unggah dari Excel atau Word</p>
                   <p className="mt-1 max-w-xl text-[11px] text-ink-muted">
-                    Excel memakai template departemen. Word memakai form laporan
-                    harian marketing. Kolom yang tidak dipakai boleh dikosongkan.
-                    Kegiatan masuk ke daftar {ACTIVITY_FREQUENCY[activityFreq].toLowerCase()}.
+                    Laporan marketing dan sales diunggah dari file Excel atau Word.
+                    Isian kegiatan di bawah sama seperti departemen lain. Kegiatan
+                    masuk ke daftar {ACTIVITY_FREQUENCY[activityFreq].toLowerCase()}.
                   </p>
                 </div>
                 <a
@@ -2656,23 +2615,6 @@ export function DepartmentKpiWorkspace({
             </div>
 
             <div className="grid gap-4 print:hidden lg:grid-cols-[1fr_1.1fr]">
-            {dailyReportKinds(currentDept).length > 0 ? (
-              <DailyReportForm
-                key={`${editingActivity?.id ?? "new-report"}-${deptId}`}
-                kinds={dailyReportKinds(currentDept)}
-                staff={deptStaff}
-                initial={editingActivity?.detail ?? null}
-                saving={saving}
-                showCancel={Boolean(editingActivity)}
-                onCancel={() => {
-                  setEditingActivity(null);
-                  clearPendingUploads();
-                }}
-                onSubmit={(detail, assigneeStaffId) =>
-                  void saveDailyReport(detail, assigneeStaffId)
-                }
-              />
-            ) : (
             <form
               key={`${editingActivity?.id ?? "new-activity"}-${activityFreq}-${deptId}`}
               onSubmit={saveActivity}
@@ -2902,7 +2844,6 @@ export function DepartmentKpiWorkspace({
                 ) : null}
               </div>
             </form>
-            )}
             <div className="space-y-2">
               <div className="flex flex-wrap items-center gap-1">
                 {PROGRESS_FILTERS.map((f) => {
