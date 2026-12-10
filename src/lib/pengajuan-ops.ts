@@ -12,6 +12,7 @@ import {
   undoPengajuanApproval,
 } from "./pengajuan-approval";
 import { fallbackApproval } from "./pengajuan-approval-view";
+import { deletePengajuanUploadFolder } from "./pengajuan-photos";
 import { getPengajuanType, pengajuanMenuHrefs } from "./pengajuan";
 import {
   notifyPengajuanCreated,
@@ -281,6 +282,48 @@ export function unapprovePengajuan(input: {
   syncCustomerFromSubmission(updated);
   if (decision.reopened) revertCustomerChange(current);
   return { pengajuan: updated };
+}
+
+/** Hapus pengajuan. Customer baru ikut terhapus. Perubahan customer yang sudah disetujui dikembalikan. */
+export function deletePengajuan(id: string): { error: string } | { ok: true } {
+  const current = getPengajuan(id);
+  if (!current) return { error: "Pengajuan tidak ditemukan" };
+
+  if (
+    current.type === "customer_ubah" &&
+    (current.status === "approved" || current.status === "done")
+  ) {
+    revertCustomerChange(current);
+  }
+
+  const db = getDb();
+  const tx = db.transaction(() => {
+    db.prepare(`DELETE FROM customers WHERE submission_id = ?`).run(current.id);
+    db.prepare(
+      `DELETE FROM submission_approval_assignees
+       WHERE step_id IN (
+         SELECT id FROM submission_approval_steps WHERE submission_id = ?
+       )`,
+    ).run(current.id);
+    db.prepare(`DELETE FROM submission_approval_steps WHERE submission_id = ?`).run(
+      current.id,
+    );
+    db.prepare(
+      `DELETE FROM notifications
+       WHERE ref_key LIKE ? OR href = ?`,
+    ).run(`pengajuan:${current.id}:%`, `/pengajuan/${current.type}/${current.id}`);
+    const result = db.prepare(`DELETE FROM submissions WHERE id = ?`).run(current.id);
+    if (result.changes !== 1) {
+      throw new Error("Pengajuan gagal dihapus");
+    }
+  });
+  try {
+    tx();
+  } catch {
+    return { error: "Pengajuan gagal dihapus" };
+  }
+  deletePengajuanUploadFolder(current.id);
+  return { ok: true };
 }
 
 export function appendPengajuanPhotos(

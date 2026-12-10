@@ -435,7 +435,10 @@ export function decidePengajuanApproval(input: {
         `SELECT user_id FROM submission_approval_assignees WHERE step_id = ?`,
       )
       .all(current.id) as Array<{ user_id: string }>;
-    if (!assignees.some((row) => row.user_id === input.actorUserId)) {
+    const allowed =
+      input.actorRole === "admin" ||
+      assignees.some((row) => row.user_id === input.actorUserId);
+    if (!allowed) {
       throw new ApprovalDecisionError("Level ini belum giliran Anda");
     }
 

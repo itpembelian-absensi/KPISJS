@@ -156,6 +156,12 @@ export const PENGAJUAN_TYPES: PengajuanTypeDef[] = [
         placeholder: "Opsional",
       },
       {
+        key: "noKtp",
+        label: "No KTP",
+        kind: "text",
+        placeholder: "Opsional",
+      },
+      {
         key: "namaPic",
         label: "Nama PIC",
         kind: "text",
@@ -248,7 +254,7 @@ export const PENGAJUAN_TYPES: PengajuanTypeDef[] = [
         key: "dataLama",
         label: "Data lain saat ini",
         kind: "textarea",
-        placeholder: "Nama, alamat, telepon, NPWP, atau PIC yang sekarang.",
+        placeholder: "Nama, alamat, telepon, NPWP, No KTP, atau PIC yang sekarang.",
         wide: true,
       },
       {

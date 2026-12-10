@@ -697,6 +697,13 @@ function createSchema(db: Database.Database) {
     );
   }
 
+  const customerCols = db
+    .prepare("PRAGMA table_info(customers)")
+    .all() as Array<{ name: string }>;
+  if (!customerCols.some((column) => column.name === "ktp")) {
+    db.exec("ALTER TABLE customers ADD COLUMN ktp TEXT NOT NULL DEFAULT ''");
+  }
+
   // Migrasi foto kegiatan (JSON array URL) + frekuensi
   const actCols = db
     .prepare("PRAGMA table_info(kpi_activities)")

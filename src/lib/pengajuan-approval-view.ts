@@ -163,6 +163,7 @@ export function canActOnPengajuan(
   }
   const step = currentApprovalStep(item);
   if (!step) return false;
+  if (viewer.role === "admin") return true;
   return step.assignees.some((person) => person.userId === viewer.id);
 }
 

@@ -74,6 +74,7 @@ export default async function PengajuanDetailPage({
         def={{ label: def.label, fields: def.fields, photos: def.photos }}
         canReview={canReview}
         canUnapprove={canUnapprove}
+        canDelete={user.role === "admin"}
       />
     </div>
   );

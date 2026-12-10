@@ -59,7 +59,7 @@ export default async function PengajuanTypePage({
           </h1>
           <p className="mt-2 max-w-2xl text-sm text-ink-muted">{viewDef.intro}</p>
         </div>
-        <div className="flex flex-col gap-2 print:hidden sm:items-end">
+        <div className="flex flex-row flex-wrap items-center gap-2 print:hidden sm:justify-end">
           <PengajuanExportActions
             pdfHref={`/api/pengajuan/export?type=${encodeURIComponent(viewDef.type)}`}
           />

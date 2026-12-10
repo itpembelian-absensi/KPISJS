@@ -59,6 +59,7 @@ type CustomerRow = {
   phone: string;
   email: string;
   npwp: string;
+  ktp?: string | null;
   pic_name: string;
   address: string;
   credit_limit: string;
@@ -95,6 +96,7 @@ function mapCustomer(row: CustomerRow): MasterCustomer {
     phone: row.phone,
     email: row.email,
     npwp: row.npwp,
+    ktp: row.ktp || "",
     picName: row.pic_name,
     address: row.address,
     creditLimit: row.credit_limit,
@@ -171,10 +173,10 @@ export function saveCustomerFromSubmission(
 
   const insert = db.prepare(
     `INSERT INTO customers (
-      id, code, name, customer_type, phone, email, npwp, pic_name, address,
+      id, code, name, customer_type, phone, email, npwp, ktp, pic_name, address,
       credit_limit, term_of_payment, photo_urls_json, note, status,
       submission_id, requester_name, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const customerName = payload.namaCustomer || item.title;
   let saved = false;
@@ -189,6 +191,7 @@ export function saveCustomerFromSubmission(
         payload.telepon || "",
         payload.email || "",
         payload.npwp || "",
+        payload.noKtp || "",
         payload.namaPic || "",
         payload.alamat || "",
         payload.limit || "",

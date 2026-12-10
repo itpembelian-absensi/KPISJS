@@ -67,6 +67,19 @@ export async function savePengajuanPhotoFiles(
   return { urls };
 }
 
+export function deletePengajuanUploadFolder(pengajuanId: string) {
+  if (!/^[0-9a-f-]{36}$/i.test(pengajuanId)) return;
+  const dir = path.join(UPLOAD_ROOT, pengajuanId);
+  const root = path.normalize(UPLOAD_ROOT);
+  const abs = path.normalize(dir);
+  if (abs !== root && !abs.startsWith(root + path.sep)) return;
+  try {
+    fs.rmSync(abs, { recursive: true, force: true });
+  } catch {
+    /* folder mungkin sudah tidak ada */
+  }
+}
+
 export function deletePengajuanPhotoFiles(urls: string[]) {
   for (const url of urls) {
     const abs = absolutePathFromPengajuanPhotoUrl(url);

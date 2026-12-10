@@ -140,24 +140,55 @@ export function PengajuanDetail({
   displayCode,
   canReview,
   canUnapprove,
+  canDelete = false,
 }: {
   item: Pengajuan;
   displayCode?: string;
   def: { label: string; fields: PengajuanField[]; photos?: boolean };
   canReview: boolean;
   canUnapprove: boolean;
+  canDelete?: boolean;
 }) {
   const router = useRouter();
   const [note, setNote] = useState("");
-  const [loading, setLoading] = useState<"approve" | "reject" | "unapprove" | null>(
-    null,
-  );
+  const [loading, setLoading] = useState<
+    "approve" | "reject" | "unapprove" | "delete" | null
+  >(null);
   const [error, setError] = useState<string | null>(null);
   const steps = progressSteps(item);
   const current = currentApprovalStep(item);
   const undoStep = unapproveTarget(item);
   const notes = item.approval.steps.filter((step) => step.note.trim());
   const signers = approvedSignerNames(item);
+
+  async function remove() {
+    const label = displayCode || item.code;
+    const extra =
+      item.type === "customer" ? " Data customer di master ikut terhapus." : "";
+    if (!confirm(`Hapus pengajuan ${label}?${extra} Tindakan ini tidak bisa dibatalkan.`)) {
+      return;
+    }
+    setLoading("delete");
+    setError(null);
+    try {
+      const res = await fetch(`/api/pengajuan/${item.id}`, { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(typeof data.error === "string" ? data.error : "Gagal menghapus");
+        setLoading(null);
+        return;
+      }
+      const back =
+        item.type === "customer_ubah"
+          ? "/pengajuan/customer?sheet=ubah"
+          : `/pengajuan/${item.type}`;
+      router.push(back);
+      router.refresh();
+    } catch {
+      setError("Koneksi gagal — coba lagi");
+      setLoading(null);
+    }
+  }
 
   async function act(action: "approve" | "reject" | "unapprove") {
     setLoading(action);
@@ -391,6 +422,22 @@ export function PengajuanDetail({
             </button>
           </div>
         </form>
+      ) : null}
+
+      {canDelete ? (
+        <div className="flex justify-end print:hidden">
+          <button
+            type="button"
+            disabled={loading !== null}
+            onClick={() => void remove()}
+            className="rounded-xl border border-danger/30 bg-danger-soft px-4 py-2.5 text-sm font-medium text-danger disabled:opacity-60"
+          >
+            {loading === "delete" ? "Menghapus..." : "Hapus pengajuan"}
+          </button>
+        </div>
+      ) : null}
+      {error && !canReview && !canUnapprove ? (
+        <p className="text-sm text-danger print:hidden">{error}</p>
       ) : null}
     </div>
   );

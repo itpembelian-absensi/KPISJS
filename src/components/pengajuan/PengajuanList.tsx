@@ -58,22 +58,20 @@ export function PengajuanList({
   const [overrides, setOverrides] = useState<Record<string, Pengajuan>>({});
   const [busy, setBusy] = useState<{
     id: string;
-    action: "approve" | "unapprove";
+    action: "approve" | "unapprove" | "delete";
   } | null>(null);
+  const [removedIds, setRemovedIds] = useState<string[]>([]);
   const [rowError, setRowError] = useState<string | null>(null);
 
   const rows = useMemo(
-    () => items.map((item) => overrides[item.id] ?? item),
-    [items, overrides],
-  );
-  const showApprove = useMemo(
     () =>
-      rows.some(
-        (item) =>
-          canActOnPengajuan(viewer, item) || canUnapprovePengajuan(viewer, item),
-      ),
-    [rows, viewer],
+      items
+        .filter((item) => !removedIds.includes(item.id))
+        .map((item) => overrides[item.id] ?? item),
+    [items, overrides, removedIds],
   );
+  const canDelete = viewer.role === "admin";
+  const showApprove = true;
 
   function mayApprove(item: Pengajuan) {
     return canActOnPengajuan(viewer, item);
@@ -103,6 +101,34 @@ export function PengajuanList({
       if (data.pengajuan) {
         setOverrides((prev) => ({ ...prev, [item.id]: data.pengajuan as Pengajuan }));
       }
+      setBusy(null);
+      router.refresh();
+    } catch {
+      setRowError("Koneksi gagal — coba lagi");
+      setBusy(null);
+    }
+  }
+
+  async function remove(item: Pengajuan) {
+    const code = customerCodes?.[item.id] || item.code;
+    const extra =
+      item.type === "customer"
+        ? " Data customer di master ikut terhapus."
+        : "";
+    if (!confirm(`Hapus pengajuan ${code}?${extra} Tindakan ini tidak bisa dibatalkan.`)) {
+      return;
+    }
+    setBusy({ id: item.id, action: "delete" });
+    setRowError(null);
+    try {
+      const res = await fetch(`/api/pengajuan/${item.id}`, { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setRowError(typeof data.error === "string" ? data.error : "Gagal menghapus");
+        setBusy(null);
+        return;
+      }
+      setRemovedIds((prev) => [...prev, item.id]);
       setBusy(null);
       router.refresh();
     } catch {
@@ -283,7 +309,7 @@ export function PengajuanList({
                       </td>
                       {showApprove ? (
                         <td className="px-4 py-3 align-top print:hidden">
-                          <div className="flex flex-col items-start gap-1.5">
+                          <div className="flex flex-row flex-nowrap items-center justify-end gap-1.5">
                             {mayApprove(item) ? (
                               <button
                                 type="button"
@@ -308,7 +334,19 @@ export function PengajuanList({
                                   : "Batalkan"}
                               </button>
                             ) : null}
-                            {!mayApprove(item) && !mayUnapprove(item) ? (
+                            {canDelete ? (
+                              <button
+                                type="button"
+                                onClick={() => void remove(item)}
+                                disabled={busy?.id === item.id}
+                                className="rounded-xl border border-danger/30 bg-danger-soft px-3 py-1.5 text-xs font-medium text-danger disabled:opacity-60"
+                              >
+                                {busy?.id === item.id && busy.action === "delete"
+                                  ? "Menghapus..."
+                                  : "Hapus"}
+                              </button>
+                            ) : null}
+                            {!mayApprove(item) && !mayUnapprove(item) && !canDelete ? (
                               <span className="text-xs text-ink-muted">—</span>
                             ) : null}
                           </div>

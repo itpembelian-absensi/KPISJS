@@ -981,6 +981,7 @@ export interface MasterCustomer {
   phone: string;
   email: string;
   npwp: string;
+  ktp: string;
   picName: string;
   address: string;
   creditLimit: string;

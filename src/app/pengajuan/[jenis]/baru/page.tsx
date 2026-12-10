@@ -100,6 +100,7 @@ export default async function PengajuanBaruPage({
                     phone: customer.phone,
                     email: customer.email,
                     npwp: customer.npwp,
+                    ktp: customer.ktp,
                     picName: customer.picName,
                     address: customer.address,
                   }))

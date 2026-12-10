@@ -27,6 +27,7 @@ export type CustomerChoice = {
   phone: string;
   email: string;
   npwp: string;
+  ktp: string;
   picName: string;
   address: string;
 };
@@ -37,6 +38,7 @@ function currentOtherData(customer: CustomerChoice) {
     customer.picName ? `PIC: ${customer.picName}` : "",
     customer.address ? `Alamat: ${customer.address}` : "",
     customer.npwp ? `NPWP: ${customer.npwp}` : "",
+    customer.ktp ? `No KTP: ${customer.ktp}` : "",
     customer.email ? `Email: ${customer.email}` : "",
   ]
     .filter(Boolean)

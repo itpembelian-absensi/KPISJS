@@ -3,6 +3,7 @@ import { canAccessMenu, SESSION_COOKIE } from "@/lib/auth";
 import { canSeePengajuanItem } from "@/lib/pengajuan-approval-view";
 import { getPengajuanType } from "@/lib/pengajuan";
 import {
+  deletePengajuan,
   getPengajuan,
   reviewPengajuan,
   unapprovePengajuan,
@@ -10,6 +11,33 @@ import {
 import { getUserBySessionToken } from "@/lib/store";
 
 export const runtime = "nodejs";
+
+export async function DELETE(
+  req: NextRequest,
+  ctx: { params: Promise<{ id: string }> },
+) {
+  const user = getUserBySessionToken(req.cookies.get(SESSION_COOKIE)?.value);
+  if (!user) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  if (user.role !== "admin") {
+    return NextResponse.json(
+      { error: "Hanya Admin yang dapat menghapus pengajuan" },
+      { status: 403 },
+    );
+  }
+
+  const { id } = await ctx.params;
+  const current = getPengajuan(id);
+  if (!current) {
+    return NextResponse.json({ error: "Pengajuan tidak ditemukan" }, { status: 404 });
+  }
+  const result = deletePengajuan(current.id);
+  if ("error" in result) {
+    return NextResponse.json({ error: result.error }, { status: 400 });
+  }
+  return NextResponse.json({ ok: true });
+}
 
 export async function PATCH(
   req: NextRequest,
