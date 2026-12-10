@@ -72,7 +72,12 @@ export function approvalActorNames(
   item: Pengajuan,
   step: PengajuanApprovalStepView,
 ): string {
-  if (item.approval.mode === "fallback") return "Admin atau Manager";
+  if (item.approval.mode === "fallback") {
+    const names = (item.approval.steps[0]?.assignees ?? [])
+      .map((person) => person.name)
+      .filter(Boolean);
+    return names.length > 0 ? names.join(", ") : "Admin atau Manager";
+  }
   const names = step.assignees.map((person) => person.name).filter(Boolean);
   return names.length > 0 ? names.join(", ") : "—";
 }
@@ -127,8 +132,15 @@ export function canUnapprovePengajuan(
     viewer.staffId && item.requesterStaffId === viewer.staffId,
   );
   if (own && viewer.role !== "admin") return false;
+  if (item.approval.mode === "fallback") {
+    const designated = item.approval.steps[0]?.assignees ?? [];
+    if (designated.length > 0) {
+      return designated.some((person) => person.userId === viewer.id);
+    }
+    if (viewer.role === "admin") return true;
+    return viewer.role === "manager";
+  }
   if (viewer.role === "admin") return true;
-  if (item.approval.mode === "fallback") return viewer.role === "manager";
   if (step.actorUserId && step.actorUserId === viewer.id) return true;
   return step.assignees.some((person) => person.userId === viewer.id);
 }
@@ -143,6 +155,10 @@ export function canActOnPengajuan(
   );
   if (own && viewer.role !== "admin") return false;
   if (item.approval.mode === "fallback") {
+    const designated = item.approval.steps[0]?.assignees ?? [];
+    if (designated.length > 0) {
+      return designated.some((person) => person.userId === viewer.id);
+    }
     return viewer.role === "admin" || viewer.role === "manager";
   }
   const step = currentApprovalStep(item);

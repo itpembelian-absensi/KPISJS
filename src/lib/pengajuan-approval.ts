@@ -63,6 +63,49 @@ export function listApprovalChainUsers(): ApprovalChainUserOption[] {
   }));
 }
 
+export function listPengajuanApprovers(): PengajuanApprovalPerson[] {
+  const rows = getDb()
+    .prepare(
+      `SELECT u.id AS user_id, ${displayNameSql()} AS name
+       FROM pengajuan_approvers a
+       INNER JOIN users u ON u.id = a.user_id
+       LEFT JOIN staff s ON s.id = u.staff_id
+       WHERE u.active = 1
+       ORDER BY name COLLATE NOCASE, u.username COLLATE NOCASE`,
+    )
+    .all() as Array<{ user_id: string; name: string }>;
+  return rows.map((row) => ({ userId: row.user_id, name: row.name }));
+}
+
+export function savePengajuanApprovers(
+  userIds: string[],
+): { error: string } | { approvers: PengajuanApprovalPerson[] } {
+  const users = listApprovalChainUsers();
+  const byId = new Map(users.map((user) => [user.id, user]));
+  const unique = [...new Set(userIds.map((id) => String(id || "").trim()))].filter(
+    Boolean,
+  );
+  for (const userId of unique) {
+    const user = byId.get(userId);
+    if (!user) return { error: "Ada user yang tidak ditemukan" };
+    if (!user.active) {
+      return { error: `${user.name} tidak aktif dan tidak bisa ditugaskan` };
+    }
+  }
+
+  const db = getDb();
+  const now = new Date().toISOString();
+  const insert = db.prepare(
+    `INSERT INTO pengajuan_approvers (user_id, created_at) VALUES (?, ?)`,
+  );
+  const tx = db.transaction(() => {
+    db.exec("DELETE FROM pengajuan_approvers");
+    for (const userId of unique) insert.run(userId, now);
+  });
+  tx();
+  return { approvers: listPengajuanApprovers() };
+}
+
 export function listApprovalChain(): ApprovalChainLevel[] {
   const db = getDb();
   const levels = db
@@ -158,6 +201,40 @@ export function saveApprovalChain(
   return { levels: listApprovalChain() };
 }
 
+function assertFallbackActor(
+  actorUserId: string,
+  actorRole: UserRole,
+  denied: string,
+) {
+  const designated = listPengajuanApprovers();
+  if (designated.length === 0) {
+    if (actorRole !== "admin" && actorRole !== "manager") {
+      throw new ApprovalDecisionError(denied);
+    }
+    return;
+  }
+  if (!designated.some((person) => person.userId === actorUserId)) {
+    throw new ApprovalDecisionError(denied);
+  }
+}
+
+function applyDesignatedApprovers(items: Pengajuan[]): Pengajuan[] {
+  const people = listPengajuanApprovers();
+  if (people.length === 0) return items;
+  return items.map((item) => {
+    if (item.approval.mode !== "fallback") return item;
+    return {
+      ...item,
+      approval: {
+        ...item.approval,
+        steps: item.approval.steps.map((step) =>
+          step.id === "fallback" ? { ...step, assignees: people } : step,
+        ),
+      },
+    };
+  });
+}
+
 function userName(userId: string): { name: string } | undefined {
   return getDb()
     .prepare(
@@ -228,7 +305,7 @@ export function overlayApprovalChains(items: Pengajuan[]): Pengajuan[] {
        FROM submission_approval_steps`,
     )
     .all() as StepRow[];
-  if (steps.length === 0) return items;
+  if (steps.length === 0) return applyDesignatedApprovers(items);
 
   const assignees = db
     .prepare(`SELECT step_id, user_id, user_name FROM submission_approval_assignees`)
@@ -257,11 +334,13 @@ export function overlayApprovalChains(items: Pengajuan[]): Pengajuan[] {
     stepsBySubmission.set(row.submission_id, list);
   }
 
-  return items.map((item) => {
-    const chain = stepsBySubmission.get(item.id);
-    if (!chain || chain.length === 0) return item;
-    return { ...item, approval: chainApproval(chain, item.status) };
-  });
+  return applyDesignatedApprovers(
+    items.map((item) => {
+      const chain = stepsBySubmission.get(item.id);
+      if (!chain || chain.length === 0) return item;
+      return { ...item, approval: chainApproval(chain, item.status) };
+    }),
+  );
 }
 
 export function decidePengajuanApproval(input: {
@@ -319,11 +398,11 @@ export function decidePengajuanApproval(input: {
     }>;
 
     if (steps.length === 0) {
-      if (input.actorRole !== "admin" && input.actorRole !== "manager") {
-        throw new ApprovalDecisionError(
-          "Anda tidak berhak menyetujui pengajuan ini",
-        );
-      }
+      assertFallbackActor(
+        input.actorUserId,
+        input.actorRole,
+        "Anda tidak berhak menyetujui pengajuan ini",
+      );
       const status = input.action === "approve" ? "approved" : "rejected";
       const result = db
         .prepare(
@@ -484,11 +563,11 @@ export function undoPengajuanApproval(input: {
     const reopen = submission.status === "approved" || submission.status === "done";
 
     if (steps.length === 0) {
-      if (input.actorRole !== "admin" && input.actorRole !== "manager") {
-        throw new ApprovalDecisionError(
-          "Anda tidak berhak membatalkan persetujuan ini",
-        );
-      }
+      assertFallbackActor(
+        input.actorUserId,
+        input.actorRole,
+        "Anda tidak berhak membatalkan persetujuan ini",
+      );
       if (!reopen) {
         throw new ApprovalDecisionError("Belum ada persetujuan yang bisa dibatalkan");
       }

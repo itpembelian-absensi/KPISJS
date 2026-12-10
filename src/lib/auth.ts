@@ -576,7 +576,7 @@ export const NAV_ENTRIES: NavEntry[] = [
         {
           href: "/master/approval-pengajuan",
           label: "Approval Pengajuan",
-          hint: "Rantai persetujuan bertingkat",
+          hint: "Siapa yang boleh menyetujui semua pengajuan",
           roles: ["admin"],
         },
         {

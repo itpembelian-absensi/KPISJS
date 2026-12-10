@@ -3,7 +3,9 @@ import { canAccessMenu, SESSION_COOKIE } from "@/lib/auth";
 import {
   listApprovalChain,
   listApprovalChainUsers,
+  listPengajuanApprovers,
   saveApprovalChain,
+  savePengajuanApprovers,
 } from "@/lib/pengajuan-approval";
 import { getUserBySessionToken } from "@/lib/store";
 
@@ -27,6 +29,7 @@ export async function GET(req: NextRequest) {
   if ("error" in gate && gate.error) return gate.error;
   return NextResponse.json({
     levels: listApprovalChain(),
+    approverIds: listPengajuanApprovers().map((person) => person.userId),
     users: listApprovalChainUsers(),
   });
 }
@@ -36,8 +39,25 @@ export async function PUT(req: NextRequest) {
   if ("error" in gate && gate.error) return gate.error;
   const body = await req.json().catch(() => null);
   const raw = Array.isArray(body?.levels) ? body.levels : null;
-  if (!raw) {
+  const rawApprovers = Array.isArray(body?.approverIds) ? body.approverIds : null;
+  if (!raw && !rawApprovers) {
     return NextResponse.json({ error: "Data tingkat tidak valid" }, { status: 400 });
+  }
+  if (rawApprovers) {
+    const approverIds: string[] = rawApprovers.filter(
+      (id: unknown): id is string => typeof id === "string",
+    );
+    const savedApprovers = savePengajuanApprovers(approverIds);
+    if ("error" in savedApprovers) {
+      return NextResponse.json({ error: savedApprovers.error }, { status: 400 });
+    }
+  }
+  if (!raw) {
+    return NextResponse.json({
+      levels: listApprovalChain(),
+      approverIds: listPengajuanApprovers().map((person) => person.userId),
+      users: listApprovalChainUsers(),
+    });
   }
   const levels = raw.map((level: { label?: unknown; userIds?: unknown }) => ({
     label: String(level?.label || ""),
@@ -51,6 +71,7 @@ export async function PUT(req: NextRequest) {
   }
   return NextResponse.json({
     levels: result.levels,
+    approverIds: listPengajuanApprovers().map((person) => person.userId),
     users: listApprovalChainUsers(),
   });
 }

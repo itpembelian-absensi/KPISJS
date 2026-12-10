@@ -3,6 +3,7 @@ import { canAccessMenu } from "@/lib/auth";
 import {
   listApprovalChain,
   listApprovalChainUsers,
+  listPengajuanApprovers,
 } from "@/lib/pengajuan-approval";
 import { requireUser } from "@/lib/session";
 import { redirect } from "next/navigation";
@@ -28,13 +29,14 @@ export default async function ApprovalPengajuanPage() {
           Approval Pengajuan
         </h1>
         <p className="mt-2 max-w-2xl text-sm text-ink-muted">
-          Atur urutan persetujuan. Satu tingkat selesai bila salah satu user
-          di tingkat itu menyetujui. Pengajuan baru mengikuti rantai ini.
-          Jika rantai kosong, Admin atau Manager menyetujui dalam satu tingkat.
+          Admin memilih siapa yang boleh menyetujui. Pilihan itu berlaku untuk
+          semua menu pengajuan, termasuk data yang sudah ada. Rantai bertingkat
+          di bawah dipakai hanya untuk pengajuan yang dibuat setelah rantai disimpan.
         </p>
       </div>
       <ApprovalChainMaster
         initialLevels={listApprovalChain()}
+        initialApproverIds={listPengajuanApprovers().map((person) => person.userId)}
         users={listApprovalChainUsers()}
       />
     </div>

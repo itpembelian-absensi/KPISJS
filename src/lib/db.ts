@@ -1048,6 +1048,12 @@ function createSchema(db: Database.Database) {
       ON submission_approval_assignees(step_id);
     CREATE INDEX IF NOT EXISTS idx_submission_approval_assignees_user
       ON submission_approval_assignees(user_id);
+
+    CREATE TABLE IF NOT EXISTS pengajuan_approvers (
+      user_id TEXT PRIMARY KEY,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id)
+    );
   `);
 
   db.exec(`

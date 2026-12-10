@@ -21,23 +21,82 @@ function toDraft(levels: ApprovalChainLevel[]): DraftLevel[] {
 
 export function ApprovalChainMaster({
   initialLevels,
+  initialApproverIds,
   users,
 }: {
   initialLevels: ApprovalChainLevel[];
+  initialApproverIds: string[];
   users: ApprovalChainUserOption[];
 }) {
   const router = useRouter();
   const [levels, setLevels] = useState<DraftLevel[]>(() => toDraft(initialLevels));
+  const [approverIds, setApproverIds] = useState<string[]>(initialApproverIds);
   const [query, setQuery] = useState("");
+  const [approverQuery, setApproverQuery] = useState("");
   const [saving, setSaving] = useState(false);
+  const [savingApprovers, setSavingApprovers] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [approverError, setApproverError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [approversSaved, setApproversSaved] = useState(false);
 
   const userById = useMemo(
     () => new Map(users.map((user) => [user.id, user])),
     [users],
   );
   const activeUsers = users.filter((user) => user.active);
+  const approverNeedle = approverQuery.trim().toLowerCase();
+  const approverChoices = activeUsers.filter((user) => {
+    if (!approverNeedle) return true;
+    return (
+      user.name.toLowerCase().includes(approverNeedle) ||
+      user.username.toLowerCase().includes(approverNeedle) ||
+      ROLE_LABEL[user.role].toLowerCase().includes(approverNeedle)
+    );
+  });
+  const selectedApprovers = approverIds
+    .map((id) => userById.get(id))
+    .filter((user): user is ApprovalChainUserOption => Boolean(user));
+
+  function toggleApprover(userId: string) {
+    setApproverIds((prev) =>
+      prev.includes(userId) ? prev.filter((id) => id !== userId) : [...prev, userId],
+    );
+    setApproversSaved(false);
+  }
+
+  async function saveApprovers() {
+    setSavingApprovers(true);
+    setApproverError(null);
+    setApproversSaved(false);
+    try {
+      const res = await fetch("/api/master/approval-pengajuan", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ approverIds }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setApproverError(
+          typeof data.error === "string" ? data.error : "Gagal menyimpan",
+        );
+        setSavingApprovers(false);
+        return;
+      }
+      setApproverIds(
+        Array.isArray(data.approverIds)
+          ? data.approverIds.filter((id: unknown) => typeof id === "string")
+          : [],
+      );
+      setApproversSaved(true);
+      setSavingApprovers(false);
+      router.refresh();
+    } catch {
+      setApproverError("Koneksi gagal — coba lagi");
+      setSavingApprovers(false);
+    }
+  }
+
   const needle = query.trim().toLowerCase();
   const visibleUsers = activeUsers.filter((user) => {
     if (!needle) return true;
@@ -129,6 +188,72 @@ export function ApprovalChainMaster({
   return (
     <div className="space-y-4">
       <div className="panel space-y-3 p-5 md:p-6">
+        <div>
+          <h2 className="text-sm font-semibold">Yang berhak menyetujui</h2>
+          <p className="mt-1 text-xs text-ink-muted">
+            Berlaku untuk semua menu pengajuan: Approve &amp; Void, Master
+            Customer, Perubahan Data Orlansoft, Asset IT, Master Item, dan
+            Akses Sistem, termasuk pengajuan yang sudah masuk. Kosongkan daftar
+            bila Admin dan Manager yang menyetujui.
+          </p>
+          <p className="mt-2 text-xs text-ink-muted">
+            {selectedApprovers.length === 0
+              ? "Saat ini: Admin atau Manager."
+              : `Saat ini: ${selectedApprovers.map((user) => user.name).join(", ")}.`}
+          </p>
+        </div>
+        <label className="block max-w-xs">
+          <span className="text-xs font-medium tracking-wide text-ink-muted uppercase">
+            Cari user
+          </span>
+          <input
+            value={approverQuery}
+            onChange={(event) => setApproverQuery(event.target.value)}
+            placeholder="Nama atau username"
+            className="mt-1.5 w-full rounded-xl border border-line bg-bg-elevated px-3 py-2 text-sm outline-none focus:border-brand"
+          />
+        </label>
+        <div className="max-h-64 space-y-1 overflow-y-auto rounded-xl bg-bg-elevated p-2">
+          {approverChoices.length === 0 ? (
+            <p className="px-2 py-2 text-sm text-ink-muted">User tidak ditemukan.</p>
+          ) : (
+            approverChoices.map((user) => (
+              <label
+                key={user.id}
+                className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-white"
+              >
+                <input
+                  type="checkbox"
+                  checked={approverIds.includes(user.id)}
+                  onChange={() => toggleApprover(user.id)}
+                />
+                <span className="min-w-0">
+                  <span className="font-medium">{user.name}</span>
+                  <span className="text-ink-muted">
+                    {" "}
+                    · {user.username} · {ROLE_LABEL[user.role]}
+                  </span>
+                </span>
+              </label>
+            ))
+          )}
+        </div>
+        {approverError ? <p className="text-sm text-danger">{approverError}</p> : null}
+        {approversSaved ? (
+          <p className="text-sm text-brand-deep">Daftar penyetuju tersimpan.</p>
+        ) : null}
+        <div className="flex justify-end">
+          <button
+            type="button"
+            disabled={savingApprovers}
+            onClick={() => void saveApprovers()}
+            className="rounded-xl bg-brand px-4 py-2.5 text-sm font-medium text-white hover:bg-brand-deep disabled:opacity-60"
+          >
+            {savingApprovers ? "Menyimpan..." : "Simpan yang berhak approve"}
+          </button>
+        </div>
+      </div>
+      <div className="panel space-y-3 p-5 md:p-6">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h2 className="text-sm font-semibold">Rantai persetujuan</h2>
@@ -163,8 +288,8 @@ export function ApprovalChainMaster({
 
         {levels.length === 0 ? (
           <p className="rounded-xl bg-bg-elevated px-3 py-3 text-sm text-ink-muted">
-            Belum ada rantai. Pengajuan disetujui oleh Admin atau Manager
-            dalam satu tingkat.
+            Belum ada rantai. Pengajuan mengikuti daftar yang berhak
+            menyetujui di atas.
           </p>
         ) : (
           <ol className="space-y-3">
