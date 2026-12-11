@@ -247,6 +247,7 @@ export function PengajuanForm({
   const [staffId, setStaffId] = useState(defaultStaffId || staffList[0]?.id || "");
   const [pendingPhotos, setPendingPhotos] = useState<File[]>([]);
   const [pendingPreview, setPendingPreview] = useState<string[]>([]);
+  const [photoNote, setPhotoNote] = useState<string | null>(null);
   const [customerName, setCustomerName] = useState("");
   const [codePreview, setCodePreview] = useState("");
   const [jenisDataName, setJenisDataName] = useState("");
@@ -337,19 +338,55 @@ export function PengajuanForm({
       return [];
     });
     setPendingPhotos([]);
+    setPhotoNote(null);
   }
 
-  function onPickPhotos(files: FileList | null) {
-    if (!files?.length) return;
-    const picked = Array.from(files);
+  function addPhotoFiles(list: ArrayLike<File> | null) {
+    if (!list?.length) return;
+    const incoming = Array.from(list);
+    const images: File[] = [];
+    let skipped = 0;
+    for (const file of incoming) {
+      const normalized = normalizePengajuanImage(file);
+      if (!normalized || normalized.size > 5 * 1024 * 1024) {
+        skipped += 1;
+        continue;
+      }
+      images.push(normalized);
+    }
+    if (!images.length) {
+      setPhotoNote(null);
+      setError(
+        "File yang ditempel bukan JPG, PNG, WebP, atau GIF, atau ukurannya lebih dari 5MB.",
+      );
+      return;
+    }
+    setError(null);
+    const room = Math.max(0, PENGAJUAN_MAX_PHOTOS - pendingPhotos.length);
+    const accepted = images.slice(0, room);
     setPendingPhotos((prev) => {
-      const next = [...prev, ...picked].slice(0, PENGAJUAN_MAX_PHOTOS);
+      const next = [...prev, ...accepted].slice(0, PENGAJUAN_MAX_PHOTOS);
       setPendingPreview((old) => {
         for (const url of old) URL.revokeObjectURL(url);
         return next.map((file) => URL.createObjectURL(file));
       });
       return next;
     });
+    const dropped = images.length - accepted.length;
+    setPhotoNote(
+      dropped > 0
+        ? `${accepted.length} foto masuk. Maksimal ${PENGAJUAN_MAX_PHOTOS} foto.`
+        : skipped > 0
+          ? `${accepted.length} foto masuk. ${skipped} file dilewati.`
+          : `${accepted.length} foto ditempel.`,
+    );
+  }
+
+  function onPastePhotos(event: React.ClipboardEvent) {
+    const images = imageFilesFromClipboard(event.clipboardData);
+    if (!images.length) return;
+    event.preventDefault();
+    addPhotoFiles(images);
   }
 
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
@@ -421,6 +458,7 @@ export function PengajuanForm({
   return (
     <form
       onSubmit={onSubmit}
+      onPaste={def.photos ? onPastePhotos : undefined}
       onInput={(e) => {
         const target = e.target;
         if (
@@ -553,25 +591,41 @@ export function PengajuanForm({
             <span className="text-xs font-medium tracking-wide text-ink-muted uppercase">
               Foto bukti (opsional)
             </span>
-            <label className="flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-line bg-bg-elevated px-4 py-6 text-center transition hover:border-brand">
+            <p className="text-sm text-ink-muted">
+              Selain unggah file, Anda bisa menyalin gambar JPG lalu menempelnya
+              di kotak bawah dengan Ctrl+V.
+            </p>
+            <div
+              tabIndex={0}
+              onDragOver={(event) => event.preventDefault()}
+              onDrop={(event) => {
+                event.preventDefault();
+                addPhotoFiles(event.dataTransfer.files);
+              }}
+              className="flex flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-line bg-bg-elevated px-4 py-6 text-center outline-none transition hover:border-brand focus:border-brand focus:ring-2 focus:ring-brand/30"
+            >
               <span className="text-sm font-medium text-ink">
-                Pilih / unggah beberapa foto
+                Tempel file JPG di sini
               </span>
               <span className="text-[11px] text-ink-muted">
-                Bukti pendukung · JPG, PNG, WebP, GIF · max 5MB · maks{" "}
-                {PENGAJUAN_MAX_PHOTOS} foto
+                Salin file di folder, klik area ini, lalu Ctrl+V. JPG, PNG,
+                WebP, GIF · max 5MB · maks {PENGAJUAN_MAX_PHOTOS} foto
               </span>
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp,image/gif"
-                multiple
-                className="sr-only"
-                onChange={(e) => {
-                  onPickPhotos(e.target.files);
-                  e.target.value = "";
-                }}
-              />
-            </label>
+              <label className="mt-2 cursor-pointer rounded-lg border border-line bg-bg px-3 py-1.5 text-xs font-medium text-ink hover:border-brand">
+                Pilih file
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/gif"
+                  multiple
+                  className="sr-only"
+                  onChange={(e) => {
+                    addPhotoFiles(e.target.files);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+            </div>
+            {photoNote ? <p className="text-xs text-ink-muted">{photoNote}</p> : null}
             {pendingPreview.length > 0 ? (
               <div>
                 <p className="text-xs text-ink-muted">
@@ -660,4 +714,55 @@ export function PengajuanForm({
       </div>
     </form>
   );
+}
+
+const PENGAJUAN_IMAGE_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+]);
+
+function mimeFromImageName(name: string): string | null {
+  if (/\.jpe?g$/i.test(name)) return "image/jpeg";
+  if (/\.png$/i.test(name)) return "image/png";
+  if (/\.webp$/i.test(name)) return "image/webp";
+  if (/\.gif$/i.test(name)) return "image/gif";
+  return null;
+}
+
+/** File hasil salin dari folder sering tanpa tipe MIME. Samakan agar unggahan diterima. */
+function normalizePengajuanImage(file: File): File | null {
+  let type = file.type === "image/jpg" || file.type === "image/pjpeg" ? "image/jpeg" : file.type;
+  if (!type || type === "application/octet-stream") {
+    type = mimeFromImageName(file.name) || "";
+  }
+  if (!PENGAJUAN_IMAGE_TYPES.has(type)) return null;
+  const ext = type === "image/jpeg" ? "jpg" : type.slice("image/".length);
+  const name = /\.(jpe?g|png|webp|gif)$/i.test(file.name)
+    ? file.name
+    : `tempel-${Date.now()}.${ext}`;
+  if (file.type === type && file.name === name) return file;
+  return new File([file], name, { type, lastModified: file.lastModified });
+}
+
+function imageFilesFromClipboard(data: DataTransfer): File[] {
+  const found: File[] = [];
+  const seen = new Set<string>();
+  const push = (file: File | null) => {
+    if (!file) return;
+    const key = `${file.name}:${file.size}:${file.lastModified}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    found.push(file);
+  };
+  for (const file of data.files) push(file);
+  for (const item of data.items) {
+    if (item.kind !== "file") continue;
+    if (item.type && !item.type.startsWith("image/") && item.type !== "application/octet-stream") {
+      continue;
+    }
+    push(item.getAsFile());
+  }
+  return found;
 }
