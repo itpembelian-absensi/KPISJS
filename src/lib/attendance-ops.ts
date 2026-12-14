@@ -461,6 +461,40 @@ function readIndicatorConfig(raw: string): { disciplinePart?: string | null } {
   }
 }
 
+/** Absensi yang sudah tersimpan ditulis ulang ke aturan Andal. */
+export function syncStoredDisciplineToScoreRules() {
+  const rows = getDb()
+    .prepare(
+      `SELECT staff_id, period_label, work_days, present_days, absent_days,
+              late_count, violation_level
+       FROM attendance_period_summaries`,
+    )
+    .all() as Array<{
+    staff_id: string;
+    period_label: string;
+    work_days: number;
+    present_days: number;
+    absent_days: number;
+    late_count: number;
+    violation_level: string;
+  }>;
+  for (const row of rows) {
+    if (!row.staff_id || !/^\d{4}-\d{2}$/.test(row.period_label)) continue;
+    const reports = dailyReportScoreInput(row.staff_id, row.period_label);
+    const parts = computeDisciplineBreakdown({
+      workDays: Number(row.work_days) || 0,
+      presentDays: Number(row.present_days) || 0,
+      absentDays: Number(row.absent_days) || 0,
+      lateCount: Number(row.late_count) || 0,
+      dailyReportPercent: reports?.percent,
+      reportRequiredDays: reports?.requiredDays,
+      reportCoveredDays: reports?.coveredDays,
+      violationLevel: parseViolationLevel(row.violation_level),
+    });
+    syncAttendanceIndicatorActuals(row.staff_id, row.period_label, parts);
+  }
+}
+
 /** Tulis skor tiap komponen kedisiplinan ke capaian indikator. */
 function syncAttendanceIndicatorActuals(
   staffId: string,

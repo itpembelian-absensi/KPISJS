@@ -931,6 +931,9 @@ function createSchema(db: Database.Database) {
     .all() as Array<{ name: string }>;
   if (submissionCols.length > 0) {
     const submissionNames = new Set(submissionCols.map((c) => c.name));
+    if (!submissionNames.has("score_indicator_id")) {
+      db.exec("ALTER TABLE submissions ADD COLUMN score_indicator_id TEXT");
+    }
     if (!submissionNames.has("photo_urls_json")) {
       db.exec(
         "ALTER TABLE submissions ADD COLUMN photo_urls_json TEXT NOT NULL DEFAULT '[]'",

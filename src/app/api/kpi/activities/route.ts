@@ -13,6 +13,7 @@ import {
   listKpiActivities,
   upsertKpiActivity,
 } from "@/lib/kpi-ops";
+import { syncActivityScoreActuals } from "@/lib/kpi-indicator-actuals-ops";
 import { listKpiScoreIndicators } from "@/lib/kpi-score-ops";
 import type { KpiActivityFrequency, KpiActivityStatus } from "@/lib/types";
 
@@ -118,6 +119,11 @@ export async function POST(req: NextRequest) {
     });
     if ("error" in result) {
       return NextResponse.json({ error: result.error }, { status: 400 });
+    }
+    try {
+      syncActivityScoreActuals({ departmentId });
+    } catch (error) {
+      console.error("Skor kegiatan gagal diakumulasi", error);
     }
     return NextResponse.json({ activity: result });
   } catch (err) {

@@ -352,6 +352,7 @@ export function backfillCustomersFromSubmissions() {
       note: row.note,
       requesterName: row.requester_name,
       requesterDept: "",
+      scoreIndicatorId: null,
       requesterStaffId: null,
       departmentId: "",
       reviewerName: "",

@@ -777,6 +777,34 @@ function foldNonMajuIntoMaju() {
     `SELECT id, name, group_code FROM kpi_functions
      WHERE department_id = ?`,
   );
+  const clearOrphanActivityLinks = db.prepare(
+    `UPDATE kpi_activities
+     SET score_indicator_id = NULL
+     WHERE score_indicator_id IN (
+       SELECT i.id
+       FROM kpi_score_indicators i
+       LEFT JOIN kpi_functions f ON f.id = i.kpi_function_id
+       WHERE f.id IS NULL
+     )`,
+  );
+  const deleteOrphanActuals = db.prepare(
+    `DELETE FROM kpi_indicator_actuals
+     WHERE indicator_id IN (
+       SELECT i.id
+       FROM kpi_score_indicators i
+       LEFT JOIN kpi_functions f ON f.id = i.kpi_function_id
+       WHERE f.id IS NULL
+     )`,
+  );
+  const deleteOrphanIndicators = db.prepare(
+    `DELETE FROM kpi_score_indicators
+     WHERE id IN (
+       SELECT i.id
+       FROM kpi_score_indicators i
+       LEFT JOIN kpi_functions f ON f.id = i.kpi_function_id
+       WHERE f.id IS NULL
+     )`,
+  );
   const clearMovedActivityLinks = db.prepare(
     `UPDATE kpi_activities
      SET score_indicator_id = NULL
@@ -863,6 +891,9 @@ function foldNonMajuIntoMaju() {
   };
 
   const tx = db.transaction(() => {
+    clearOrphanActivityLinks.run();
+    deleteOrphanActuals.run();
+    deleteOrphanIndicators.run();
     clearMovedActivityLinks.run();
     deleteMovedActuals.run();
     deleteMovedIndicators.run();

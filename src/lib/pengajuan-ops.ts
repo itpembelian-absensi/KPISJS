@@ -32,6 +32,7 @@ type PengajuanRow = {
   requester_dept: string;
   requester_staff_id: string | null;
   department_id: string;
+  score_indicator_id?: string | null;
   reviewer_name: string;
   reviewer_note: string;
   reviewed_at: string | null;
@@ -84,6 +85,7 @@ function mapPengajuan(row: PengajuanRow): Pengajuan {
     requesterDept: row.requester_dept,
     requesterStaffId: row.requester_staff_id,
     departmentId: row.department_id,
+    scoreIndicatorId: row.score_indicator_id || null,
     reviewerName: row.reviewer_name,
     reviewerNote: row.reviewer_note,
     reviewedAt: row.reviewed_at,
@@ -149,6 +151,7 @@ export function createPengajuan(input: {
   requesterDept: string;
   requesterStaffId: string;
   departmentId: string;
+  scoreIndicatorId?: string | null;
 }): Pengajuan {
   const now = new Date().toISOString();
   const id = randomUUID();
@@ -158,8 +161,8 @@ export function createPengajuan(input: {
       `INSERT INTO submissions (
         id, code, type, title, status, payload_json, note,
         requester_name, requester_dept, requester_staff_id, department_id,
-        created_at, updated_at
-      ) VALUES (?, ?, ?, ?, 'submitted', ?, ?, ?, ?, ?, ?, ?, ?)`,
+        score_indicator_id, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, 'submitted', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       id,
@@ -172,6 +175,7 @@ export function createPengajuan(input: {
       input.requesterDept,
       input.requesterStaffId,
       input.departmentId,
+      input.scoreIndicatorId || null,
       now,
       now,
     );

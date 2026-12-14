@@ -81,12 +81,58 @@ function indicatorSearchTerms(indicator: KpiScoreIndicator): string[] {
   return [...terms];
 }
 
+function ruleIdentity(indicator: KpiScoreIndicator): string {
+  const code = indicator.config.code?.trim().toLowerCase();
+  return code || indicator.name.trim().toLowerCase();
+}
+
+/** Salinan aturan yang sama untuk jabatan berbeda di satu departemen. */
+export function sameDepartmentScoreRule(
+  a: KpiScoreIndicator,
+  b: KpiScoreIndicator,
+): boolean {
+  if (a.departmentId !== b.departmentId) return false;
+  if (a.kpiFunctionId !== b.kpiFunctionId) return false;
+  return ruleIdentity(a) === ruleIdentity(b);
+}
+
+function preferDepartmentScoreRule(
+  next: KpiScoreIndicator,
+  current: KpiScoreIndicator,
+): boolean {
+  const nextWide = !next.jabatanId;
+  const currentWide = !current.jabatanId;
+  if (nextWide !== currentWide) return nextWide;
+  return next.name.length < current.name.length;
+}
+
+/** Satu baris per aturan departemen. Salinan per jabatan tidak diulang. */
+export function uniqueDepartmentScoreRules(
+  indicators: KpiScoreIndicator[],
+): KpiScoreIndicator[] {
+  const best = new Map<string, KpiScoreIndicator>();
+  for (const indicator of indicators) {
+    const key = `${indicator.kpiFunctionId}|${ruleIdentity(indicator)}`;
+    const current = best.get(key);
+    if (!current || preferDepartmentScoreRule(indicator, current)) {
+      best.set(key, indicator);
+    }
+  }
+  return [...best.values()].sort(
+    (a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, "id"),
+  );
+}
+
 export function activityMatchesIndicator(
   activity: KpiActivity,
   indicator: KpiScoreIndicator,
+  rules?: KpiScoreIndicator[],
 ): boolean {
   if (activity.scoreIndicatorId) {
-    return activity.scoreIndicatorId === indicator.id;
+    if (activity.departmentId !== indicator.departmentId) return false;
+    if (activity.scoreIndicatorId === indicator.id) return true;
+    const linked = rules?.find((item) => item.id === activity.scoreIndicatorId);
+    return Boolean(linked && sameDepartmentScoreRule(linked, indicator));
   }
   if (!isActivitySourcedIndicator(indicator)) return false;
   if (activity.kpiFunctionId !== indicator.kpiFunctionId) return false;
@@ -178,11 +224,12 @@ function achievementToIndicatorActual(
 export function activityActualValueForIndicator(
   indicator: KpiScoreIndicator,
   activities: KpiActivity[],
+  rules?: KpiScoreIndicator[],
 ): number | null {
   const matched = activities.filter((a) =>
-    activityMatchesIndicator(a, indicator),
+    activityMatchesIndicator(a, indicator, rules),
   );
-  const explicit = matched.some((activity) => activity.scoreIndicatorId === indicator.id);
+  const explicit = matched.some((activity) => Boolean(activity.scoreIndicatorId));
   if (!explicit && !isActivitySourcedIndicator(indicator)) return null;
   const metrics = computeActivityScoreMetrics(matched);
   if (metrics.achievementPercent == null) return null;
@@ -212,10 +259,12 @@ export function activityMetricItemsForIndicators(
     notes: string;
   }> = [];
   for (const ind of indicators) {
-    const matched = activities.filter((a) => activityMatchesIndicator(a, ind));
-    const explicit = matched.some((activity) => activity.scoreIndicatorId === ind.id);
+    const matched = activities.filter((a) =>
+      activityMatchesIndicator(a, ind, indicators),
+    );
+    const explicit = matched.some((activity) => Boolean(activity.scoreIndicatorId));
     if (!explicit && !isActivitySourcedIndicator(ind)) continue;
-    const value = activityActualValueForIndicator(ind, activities);
+    const value = activityActualValueForIndicator(ind, activities, indicators);
     if (value == null) continue;
     const metrics = computeActivityScoreMetrics(matched);
     items.push({

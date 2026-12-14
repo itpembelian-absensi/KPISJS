@@ -192,7 +192,11 @@ export function computeIndividualScore(input: {
             return null;
           }
           if (isActivitySourcedIndicator(ind)) {
-            const auto = activityActualValueForIndicator(ind, staffActs);
+            const auto = activityActualValueForIndicator(
+              ind,
+              staffActs,
+              deptIndicators,
+            );
             if (auto != null) return { actualValue: auto };
             const fromDb = actualMap.get(ind.id);
             if (fromDb?.actualValue != null) {

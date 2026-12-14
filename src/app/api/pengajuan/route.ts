@@ -8,6 +8,8 @@ import {
 } from "@/lib/auth";
 import { getCustomerByCode } from "@/lib/customer-ops";
 import { getPengajuanType, parsePengajuanPayload } from "@/lib/pengajuan";
+import { syncPengajuanScoreActuals } from "@/lib/kpi-indicator-actuals-ops";
+import { listKpiScoreIndicators } from "@/lib/kpi-score-ops";
 import { createPengajuan } from "@/lib/pengajuan-ops";
 import {
   getDepartmentName,
@@ -115,6 +117,19 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const scoreIndicatorId = String(body?.scoreIndicatorId || "").trim();
+  if (
+    scoreIndicatorId &&
+    !listKpiScoreIndicators(staff.departmentId).some(
+      (indicator) => indicator.id === scoreIndicatorId && indicator.active,
+    )
+  ) {
+    return NextResponse.json(
+      { error: "Aturan skor tidak ditemukan di departemen pemohon" },
+      { status: 400 },
+    );
+  }
+
   try {
     const pengajuan = createPengajuan({
       type: def.type as PengajuanType,
@@ -125,7 +140,13 @@ export async function POST(req: NextRequest) {
       requesterDept: getDepartmentName(staff.departmentId),
       requesterStaffId: staff.id,
       departmentId: staff.departmentId,
+      scoreIndicatorId: scoreIndicatorId || null,
     });
+    try {
+      syncPengajuanScoreActuals({ departmentId: staff.departmentId });
+    } catch (error) {
+      console.error("Skor pengajuan gagal diakumulasi", error);
+    }
     return NextResponse.json({ pengajuan }, { status: 201 });
   } catch (error) {
     const message = error instanceof Error ? error.message : "";

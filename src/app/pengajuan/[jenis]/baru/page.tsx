@@ -8,7 +8,9 @@ import { listJenisData } from "@/lib/jenis-data-ops";
 import { listCustomers } from "@/lib/customer-ops";
 import { getPengajuanType } from "@/lib/pengajuan";
 import { requireMenu } from "@/lib/session";
-import { listDepartments, listStaff } from "@/lib/store";
+import { uniqueDepartmentScoreRules } from "@/lib/activity-score-metrics";
+import { listKpiScoreIndicators } from "@/lib/kpi-score-ops";
+import { listDepartments, listKpiFunctions, listStaff } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
@@ -44,6 +46,18 @@ export default async function PengajuanBaruPage({
     return field;
   });
   const departments = listDepartments(true);
+  const functions = listKpiFunctions(true);
+  const scoreRules = uniqueDepartmentScoreRules(
+    listKpiScoreIndicators().filter((indicator) => indicator.active),
+  ).map((indicator) => {
+    const fn = functions.find((item) => item.id === indicator.kpiFunctionId);
+    const code = indicator.config.code ? `${indicator.config.code} · ` : "";
+    return {
+      id: indicator.id,
+      departmentId: indicator.departmentId,
+      label: `${fn?.name ?? "Fungsi"} — ${code}${indicator.name}`,
+    };
+  });
   const allStaff = listStaff(true);
   const canPickOthers = canViewAllTickets(user.role);
   const staffList = canPickOthers
@@ -87,6 +101,7 @@ export default async function PengajuanBaruPage({
           staffList={staffList}
           defaultStaffId={user.staffId ?? staffList[0]?.id ?? ""}
           lockRequester={!canPickOthers}
+          scoreRules={scoreRules}
           customers={
             customerChange || formDef.type === "void"
               ? listCustomers()

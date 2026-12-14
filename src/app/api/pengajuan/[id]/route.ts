@@ -8,6 +8,7 @@ import {
   reviewPengajuan,
   unapprovePengajuan,
 } from "@/lib/pengajuan-ops";
+import { syncPengajuanScoreActuals } from "@/lib/kpi-indicator-actuals-ops";
 import { getUserBySessionToken } from "@/lib/store";
 
 export const runtime = "nodejs";
@@ -80,6 +81,11 @@ export async function PATCH(
     if ("error" in result) {
       return NextResponse.json({ error: result.error }, { status: 400 });
     }
+    try {
+      syncPengajuanScoreActuals({ departmentId: result.pengajuan.departmentId });
+    } catch (error) {
+      console.error("Skor pengajuan gagal diakumulasi", error);
+    }
     return NextResponse.json({ pengajuan: result.pengajuan });
   }
   if (action !== "approve" && action !== "reject") {
@@ -97,6 +103,11 @@ export async function PATCH(
   });
   if ("error" in result) {
     return NextResponse.json({ error: result.error }, { status: 400 });
+  }
+  try {
+    syncPengajuanScoreActuals({ departmentId: result.pengajuan.departmentId });
+  } catch (error) {
+    console.error("Skor pengajuan gagal diakumulasi", error);
   }
   return NextResponse.json({ pengajuan: result.pengajuan });
 }

@@ -233,6 +233,7 @@ export function PengajuanForm({
   defaultStaffId = "",
   lockRequester = false,
   customers,
+  scoreRules = [],
 }: {
   def: Pick<PengajuanTypeDef, "type" | "fields" | "photos">;
   departments: Department[];
@@ -240,6 +241,7 @@ export function PengajuanForm({
   defaultStaffId?: string;
   lockRequester?: boolean;
   customers?: CustomerChoice[];
+  scoreRules?: Array<{ id: string; departmentId: string; label: string }>;
 }) {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
@@ -414,6 +416,7 @@ export function PengajuanForm({
           type: def.type,
           requesterStaffId: selectedStaff.id,
           note: String(fd.get("note") || ""),
+          scoreIndicatorId: String(fd.get("scoreIndicatorId") || ""),
           payload,
         }),
       });
@@ -643,6 +646,30 @@ export function PengajuanForm({
             ) : null}
           </div>
         ) : null}
+
+        <label className="block md:col-span-2">
+          <span className="text-sm font-semibold text-ink">
+            Aturan skor KPI (opsional)
+          </span>
+          <select
+            name="scoreIndicatorId"
+            defaultValue=""
+            className={inputClass}
+          >
+            <option value="">Tidak masuk skor</option>
+            {scoreRules
+              .filter((rule) => rule.departmentId === selectedDept?.id)
+              .map((rule) => (
+                <option key={rule.id} value={rule.id}>
+                  {rule.label}
+                </option>
+              ))}
+          </select>
+          <p className="mt-1 text-[11px] text-ink-muted">
+            Diajukan dihitung 50%, disetujui 100%, lalu masuk aturan departemen
+            pemohon.
+          </p>
+        </label>
 
         <label className="block md:col-span-2">
           <span className="text-xs font-medium tracking-wide text-ink-muted uppercase">

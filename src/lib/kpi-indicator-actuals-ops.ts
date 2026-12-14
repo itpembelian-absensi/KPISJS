@@ -1,4 +1,5 @@
 import { randomUUID } from "crypto";
+import { syncStoredDisciplineToScoreRules } from "./attendance-ops";
 import { getDb } from "./db";
 import {
   attendanceIndicatorActual,
@@ -33,6 +34,7 @@ import {
 import { listKpiActivities, upsertKpiAssessment } from "./kpi-ops";
 import {
   activityActualValueForIndicator,
+  activityInScorePeriod,
   activityMetricItemsForIndicators,
   activityPeriodLabels,
   filterActivitiesForScoreMetrics,
@@ -529,7 +531,11 @@ export function scoreStaffPeriodFromIndicators(input: {
           return null;
         }
         if (isActivitySourcedIndicator(ind)) {
-          const auto = activityActualValueForIndicator(ind, staffActivities);
+          const auto = activityActualValueForIndicator(
+            ind,
+            staffActivities,
+            indicators,
+          );
           if (auto != null) return { actualValue: auto };
           const fromDb = actualMap.get(ind.id);
           if (fromDb?.actualValue != null) {
@@ -1069,7 +1075,125 @@ export function syncWorkReportActuals(): {
 
 let autoScoreSyncAt = 0;
 
-/** Sinkron tiket dan kegiatan paling sering sekali semenit, supaya buka menu tidak menghitung ulang semuanya. */
+/** Pengajuan yang menempel pada aturan skor masuk capaian. Diajukan 50%, disetujui 100%. */
+export function syncPengajuanScoreActuals(opts?: { departmentId?: string }): {
+  departments: number;
+  staffSynced: number;
+  itemsWritten: number;
+} {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT id, department_id, requester_staff_id, status, title, created_at, score_indicator_id
+       FROM submissions
+       WHERE score_indicator_id IS NOT NULL
+         AND trim(score_indicator_id) != ''
+         AND status != 'rejected'
+         AND requester_staff_id IS NOT NULL
+         AND trim(requester_staff_id) != ''`,
+    )
+    .all() as Array<{
+    id: string;
+    department_id: string;
+    requester_staff_id: string;
+    status: string;
+    title: string;
+    created_at: string;
+    score_indicator_id: string;
+  }>;
+  const activities: KpiActivity[] = rows
+    .filter((row) => !opts?.departmentId || row.department_id === opts.departmentId)
+    .map((row) => ({
+      id: row.id,
+      departmentId: row.department_id,
+      projectId: null,
+      kpiFunctionId: null,
+      scoreIndicatorId: row.score_indicator_id,
+      title: row.title,
+      description: "",
+      status: row.status === "submitted" ? "in_progress" : "done",
+      frequency: "daily",
+      assigneeStaffId: row.requester_staff_id,
+      activityDate: row.created_at.slice(0, 10),
+      photoUrls: [],
+      documents: [],
+      detail: null,
+      createdAt: row.created_at,
+      updatedAt: row.created_at,
+    }));
+  return syncLinkedScoreActuals(activities, "Sistem · sync pengajuan");
+}
+
+function syncLinkedScoreActuals(
+  source: KpiActivity[],
+  updatedBy: string,
+): { departments: number; staffSynced: number; itemsWritten: number } {
+  const staff = listStaff(true);
+  const adminStaffIds = listAdminStaffIds();
+  const byDept = new Map<string, KpiActivity[]>();
+  for (const activity of source) {
+    const list = byDept.get(activity.departmentId) ?? [];
+    list.push(activity);
+    byDept.set(activity.departmentId, list);
+  }
+  let departments = 0;
+  let staffSynced = 0;
+  let itemsWritten = 0;
+  for (const [departmentId, deptActivities] of byDept) {
+    const allIndicators = listKpiScoreIndicators(departmentId).filter(
+      (indicator) => indicator.active,
+    );
+    if (allIndicators.length === 0) continue;
+    departments += 1;
+    const periods = activityPeriodLabels(deptActivities);
+    for (const periodLabel of periods) {
+      const periodActs = deptActivities.filter((activity) =>
+        activityInScorePeriod(
+          activity.activityDate,
+          activity.createdAt,
+          periodLabel,
+        ),
+      );
+      const staffIds = new Set(
+        periodActs
+          .map((activity) => activity.assigneeStaffId)
+          .filter((id): id is string => Boolean(id)),
+      );
+      for (const staffId of staffIds) {
+        if (adminStaffIds.includes(staffId)) continue;
+        if (!staff.some((member) => member.id === staffId && member.active)) continue;
+        const staffActs = periodActs.filter(
+          (activity) => activity.assigneeStaffId === staffId,
+        );
+        const items = activityMetricItemsForIndicators(
+          allIndicators,
+          staffActs,
+        ).filter((item) => {
+          const indicator = allIndicators.find(
+            (candidate) => candidate.id === item.indicatorId,
+          );
+          return indicator != null && indicator.metricType !== "attendance";
+        });
+        if (items.length === 0) continue;
+        const result = upsertKpiIndicatorActualsBatch({
+          departmentId,
+          staffId,
+          periodLabel,
+          items,
+          updatedBy,
+          syncAssessments: true,
+        });
+        if ("ok" in result && result.ok) {
+          staffSynced += 1;
+          itemsWritten += items.length;
+        }
+      }
+    }
+  }
+  return { departments, staffSynced, itemsWritten };
+}
+
+/** Sinkron tiket, kegiatan, pengajuan, dan absensi paling sering sekali semenit. */
 export function syncAutoScoreActualsIfStale(maxAgeMs = 60_000) {
   try {
     syncMeetingScheduleActuals();
@@ -1081,8 +1205,10 @@ export function syncAutoScoreActualsIfStale(maxAgeMs = 60_000) {
   if (now - autoScoreSyncAt < maxAgeMs) return;
   autoScoreSyncAt = now;
   try {
+    syncStoredDisciplineToScoreRules();
     syncTicketScoreActuals();
     syncActivityScoreActuals();
+    syncPengajuanScoreActuals();
   } catch (error) {
     autoScoreSyncAt = 0;
     throw error;
@@ -1140,8 +1266,16 @@ export function syncActivityScoreActuals(opts?: {
       : activityPeriodLabels(deptActivities);
     if (periodList.length === 0) continue;
 
+    const assigneeIds = new Set(
+      deptActivities
+        .map((activity) => activity.assigneeStaffId)
+        .filter((id): id is string => Boolean(id)),
+    );
     const deptStaff = staff.filter(
-      (s) => s.departmentId === dept.id && s.active && !adminStaffIds.includes(s.id),
+      (member) =>
+        member.active &&
+        !adminStaffIds.includes(member.id) &&
+        (member.departmentId === dept.id || assigneeIds.has(member.id)),
     );
 
     for (const periodLabel of periodList) {
@@ -1159,7 +1293,12 @@ export function syncActivityScoreActuals(opts?: {
         const items = activityMetricItemsForIndicators(
           allIndicators,
           staffActs,
-        );
+        ).filter((item) => {
+          const indicator = allIndicators.find(
+            (candidate) => candidate.id === item.indicatorId,
+          );
+          return indicator != null && indicator.metricType !== "attendance";
+        });
         if (items.length === 0) continue;
 
         const result = upsertKpiIndicatorActualsBatch({
@@ -1197,7 +1336,11 @@ export function syncActivityScoreActuals(opts?: {
               return auto == null ? null : { actualValue: auto };
             }
             if (isActivitySourcedIndicator(ind)) {
-              const auto = activityActualValueForIndicator(ind, periodActs);
+              const auto = activityActualValueForIndicator(
+                ind,
+                periodActs,
+                allIndicators,
+              );
               return auto == null ? null : { actualValue: auto };
             }
             return null;

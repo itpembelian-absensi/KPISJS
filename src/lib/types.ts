@@ -965,6 +965,8 @@ export interface Pengajuan {
   requesterDept: string;
   requesterStaffId: string | null;
   departmentId: string;
+  /** Aturan skor KPI yang dihitung dari pengajuan ini. */
+  scoreIndicatorId: string | null;
   reviewerName: string;
   reviewerNote: string;
   reviewedAt: string | null;

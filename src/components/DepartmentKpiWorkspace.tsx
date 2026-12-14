@@ -17,6 +17,8 @@ import {
   activityActualValueForIndicator,
   activityInScorePeriod,
   isActivitySourcedIndicator,
+  sameDepartmentScoreRule,
+  uniqueDepartmentScoreRules,
 } from "@/lib/activity-score-metrics";
 import { isMeetingScheduleIndicator } from "@/lib/meeting-score";
 import { isWorkReportIndicator } from "@/lib/work-report-score";
@@ -257,6 +259,36 @@ function formatIsoDateId(iso: string) {
   });
 }
 
+function indicatorRuleText(ind: KpiScoreIndicator): string {
+  const config = ind.config;
+  if (config.notes) return config.notes;
+  if (ind.metricType === "scale_count" && config.bands?.length) {
+    return config.bands
+      .map((band) => `${band.label || `≥${band.min}`} → ${band.score}`)
+      .join(" · ");
+  }
+  if (ind.metricType === "scale_percent" && config.bandsPercent?.length) {
+    return config.bandsPercent
+      .map((band) => `${band.label || `≥${band.min}%`} → ${band.score}`)
+      .join(" · ");
+  }
+  if (config.penalties?.length) {
+    return config.penalties.map((item) => `${item.label} ${item.points}`).join(" · ");
+  }
+  if (config.rule === "kejadian") {
+    return "0 kejadian = 100, 1 = 70, 2 = 40, 3 atau lebih = 0";
+  }
+  if (config.rule === "batas") {
+    return "Di bawah atau sama dengan batas = 100. Di atas batas = batas ÷ realisasi × 100";
+  }
+  if (ind.metricType === "ratio") {
+    return config.direction === "lower"
+      ? "Makin kecil makin baik"
+      : "Realisasi ÷ target × 100, maksimal 100";
+  }
+  return METRIC_TYPE_LABEL[ind.metricType];
+}
+
 /** Periode baku berjalan: tanggal 21 s/d 20 bulan berikutnya. */
 function defaultDisciplineDates() {
   const now = new Date();
@@ -413,6 +445,10 @@ export function DepartmentKpiWorkspace({
   const [scoreIndicatorId, setScoreIndicatorId] = useState("");
   const [scoreRuleOpen, setScoreRuleOpen] = useState(false);
   const [scoreRuleQuery, setScoreRuleQuery] = useState("");
+  /** null = tertutup. functionId kosong = semua fungsi departemen ini. */
+  const [ruleView, setRuleView] = useState<{ functionId: string | null } | null>(
+    null,
+  );
   const [editingProject, setEditingProject] = useState<KpiProject | null>(null);
   const [viewingProject, setViewingProject] = useState<KpiProject | null>(null);
   const [pendingPhotos, setPendingPhotos] = useState<File[]>([]);
@@ -436,6 +472,7 @@ export function DepartmentKpiWorkspace({
     setScoreIndicatorId(editingActivity?.scoreIndicatorId ?? "");
     setScoreRuleOpen(false);
     setScoreRuleQuery("");
+    setRuleView(null);
   }, [deptId, editingActivity]);
 
   const functions = useMemo(
@@ -694,6 +731,25 @@ export function DepartmentKpiWorkspace({
     [indicatorActuals, deptId],
   );
   const hasScoreRules = deptIndicators.length > 0;
+  const jabatanNames = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const member of staff) {
+      if (member.jabatanId && member.jabatanName) {
+        names.set(member.jabatanId, member.jabatanName);
+      }
+    }
+    return names;
+  }, [staff]);
+
+  function jabatanLabel(indicator: KpiScoreIndicator) {
+    if (indicator.config.jabatanName) return indicator.config.jabatanName;
+    if (!indicator.jabatanId) return "Semua jabatan";
+    return jabatanNames.get(indicator.jabatanId) || "Jabatan tertentu";
+  }
+
+  function openRuleView(functionId: string | null) {
+    setRuleView({ functionId });
+  }
 
   function scoreRuleLabel(id: string) {
     const indicator = deptIndicators.find((item) => item.id === id);
@@ -703,14 +759,28 @@ export function DepartmentKpiWorkspace({
     return `${fn?.name ?? "Fungsi"} — ${code}${indicator.name}`;
   }
 
-  const scoreRuleChoices = deptIndicators.filter((indicator) => {
-    const query = scoreRuleQuery.trim().toLowerCase();
-    if (!query) return true;
-    const fn = functions.find((item) => item.id === indicator.kpiFunctionId);
-    return `${indicator.name} ${indicator.config.code ?? ""} ${fn?.name ?? ""}`
-      .toLowerCase()
-      .includes(query);
-  });
+  const departmentScoreRules = deptIndicators.filter((indicator) =>
+    functions.some((fn) => fn.id === indicator.kpiFunctionId),
+  );
+  const scoreRuleChoices = uniqueDepartmentScoreRules(departmentScoreRules)
+    .sort((a, b) => {
+      const left = functions.find((item) => item.id === a.kpiFunctionId);
+      const right = functions.find((item) => item.id === b.kpiFunctionId);
+      return (
+        (left?.sortOrder ?? 0) - (right?.sortOrder ?? 0) ||
+        a.sortOrder - b.sortOrder ||
+        a.name.localeCompare(b.name, "id")
+      );
+    })
+    .filter((indicator) => {
+      const query = scoreRuleQuery.trim().toLowerCase();
+      if (!query) return true;
+      const fn = functions.find((item) => item.id === indicator.kpiFunctionId);
+      return `${indicator.name} ${indicator.config.code ?? ""} ${fn?.name ?? ""}`
+        .toLowerCase()
+        .includes(query);
+    },
+  );
 
   /** Skor: indikator → penilaian manual → absensi / kegiatan */
   const autoScores = useMemo(() => {
@@ -891,7 +961,11 @@ export function DepartmentKpiWorkspace({
       }
 
       if (isActivitySourcedIndicator(ind)) {
-        const auto = activityActualValueForIndicator(ind, activityPool);
+        const auto = activityActualValueForIndicator(
+          ind,
+          activityPool,
+          deptIndicators,
+        );
         if (auto != null) return { actualValue: auto };
         const fromDb = actualMap.get(ind.id);
         if (fromDb?.actualValue != null) {
@@ -1390,7 +1464,11 @@ export function DepartmentKpiWorkspace({
               ? String(auto)
               : "";
       } else if (isActivitySourcedIndicator(ind)) {
-        const auto = activityActualValueForIndicator(ind, staffPeriodActs);
+        const auto = activityActualValueForIndicator(
+          ind,
+          staffPeriodActs,
+          deptIndicators,
+        );
         drafts[ind.id] =
           auto != null
             ? String(auto)
@@ -1819,7 +1897,8 @@ export function DepartmentKpiWorkspace({
         description: fd.get("description"),
         status: fd.get("status"),
         frequency: activityFreq,
-        assigneeStaffId: fd.get("assigneeStaffId") || null,
+        assigneeStaffId:
+          editingActivity?.assigneeStaffId || sessionUser?.staffId || null,
         activityDate: fd.get("activityDate") || null,
       }),
     });
@@ -2108,12 +2187,25 @@ export function DepartmentKpiWorkspace({
 
         {tab === "fungsi" ? (
           <div className="overflow-x-auto">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3">
+              <p className="text-xs text-ink-muted">
+                Aturan skor {deptPrintLabel}
+              </p>
+              <button
+                type="button"
+                onClick={() => openRuleView(null)}
+                className="rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs font-medium hover:border-brand hover:text-brand"
+              >
+                Lihat aturan skor departemen
+              </button>
+            </div>
             <table className="w-full min-w-[480px] text-left text-sm">
               <thead>
                 <tr className="border-b border-line bg-bg-elevated/70 text-xs text-ink-muted uppercase">
                   <th className="px-4 py-2.5 font-medium">Fungsi</th>
                   <th className="w-24 px-4 py-2.5 font-medium">Bobot</th>
                   <th className="px-4 py-2.5 font-medium">Fokus standar</th>
+                  <th className="px-4 py-2.5 font-medium">Aturan</th>
                 </tr>
               </thead>
               <tbody>
@@ -2136,6 +2228,7 @@ export function DepartmentKpiWorkspace({
                           ? "Belum ada fungsi di grup ini"
                           : `${items.length} fungsi`}
                       </td>
+                      <td />
                     </tr>
                     {items.map((f) => (
                       <tr key={f.id} className="border-b border-line">
@@ -2146,6 +2239,15 @@ export function DepartmentKpiWorkspace({
                           </span>
                         </td>
                         <td className="px-4 py-3 text-ink-muted">{f.focus}</td>
+                        <td className="px-4 py-3">
+                          <button
+                            type="button"
+                            onClick={() => openRuleView(f.id)}
+                            className="rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-medium hover:border-brand hover:text-brand"
+                          >
+                            Lihat aturan
+                          </button>
+                        </td>
                       </tr>
                     ))}
                   </Fragment>
@@ -2674,7 +2776,7 @@ export function DepartmentKpiWorkspace({
                   }}
                   className="flex w-full items-center justify-between gap-3 rounded-xl border border-line bg-bg-elevated px-3 py-2 text-left text-sm hover:border-brand"
                 >
-                  <span className={scoreIndicatorId ? "text-ink" : "text-ink-muted"}>
+                  <span className="font-semibold text-ink">
                     {scoreIndicatorId
                       ? scoreRuleLabel(scoreIndicatorId)
                       : "Aturan skor KPI (opsional)"}
@@ -2695,27 +2797,6 @@ export function DepartmentKpiWorkspace({
                   </button>
                 ) : null}
               </div>
-              {hasActivityField(currentDept, "kpiFunction") ? (
-                <>
-                  <select
-                    name="kpiFunctionId"
-                    defaultValue={editingActivity?.kpiFunctionId ?? ""}
-                    className="w-full rounded-xl border border-line bg-bg-elevated px-3 py-2"
-                  >
-                    <option value="">Fungsi KPI (opsional)</option>
-                    {functions.map((f) => (
-                      <option key={f.id} value={f.id}>
-                        {f.name}
-                      </option>
-                    ))}
-                  </select>
-                  <p className="text-[11px] text-ink-muted">
-                    Fungsi ikut terisi dari aturan skor yang dipilih. Backup dan
-                    Patch tetap bisa dikenali dari judul bila aturannya otomatis
-                    dari kegiatan.
-                  </p>
-                </>
-              ) : null}
               {hasActivityField(currentDept, "project") ? (
                 <select
                   name="projectId"
@@ -2871,20 +2952,6 @@ export function DepartmentKpiWorkspace({
                   </div>
                 ) : null}
               </div>
-              ) : null}
-              {hasActivityField(currentDept, "pic") ? (
-              <select
-                name="assigneeStaffId"
-                defaultValue={editingActivity?.assigneeStaffId ?? ""}
-                className="w-full rounded-xl border border-line bg-bg-elevated px-3 py-2"
-              >
-                <option value="">PIC (opsional)</option>
-                {deptStaff.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
               ) : null}
               <div className="flex flex-wrap gap-2">
                 <button
@@ -3076,7 +3143,16 @@ export function DepartmentKpiWorkspace({
             <div className="rounded-xl border border-brand/20 bg-brand-soft/40 p-4">
               <div className="flex flex-wrap items-end justify-between gap-3">
                 <div>
-                  <h3 className="font-semibold">Skor otomatis (Master Fungsi KPI)</h3>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-semibold">Skor otomatis (Master Fungsi KPI)</h3>
+                    <button
+                      type="button"
+                      onClick={() => openRuleView(null)}
+                      className="rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-medium hover:border-brand hover:text-brand"
+                    >
+                      Lihat aturan skor departemen
+                    </button>
+                  </div>
                   <p className="mt-1 text-xs text-ink-muted">
                     {hasScoreRules
                       ? "Prioritas: capaian indikator (absensi, tiket, dan kegiatan otomatis) → penilaian manual → rata-rata kegiatan fungsi."
@@ -3540,6 +3616,16 @@ export function DepartmentKpiWorkspace({
                                 {r.focus}
                               </p>
                             ) : null}
+                            <button
+                              type="button"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                openRuleView(r.id);
+                              }}
+                              className="mt-2 rounded-lg border border-line bg-surface px-2.5 py-1 text-[11px] font-semibold normal-case text-ink hover:border-brand hover:text-brand"
+                            >
+                              Lihat aturan
+                            </button>
                             {r.formulaSummary ? (
                               <details
                                 className="mt-2 max-w-lg rounded-lg border border-line/80 bg-surface/80 px-2.5 py-2"
@@ -4088,6 +4174,130 @@ export function DepartmentKpiWorkspace({
           </div>
         ) : null}
       </div>
+      {ruleView ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <button
+            type="button"
+            className="absolute inset-0 bg-black/40"
+            aria-label="Tutup"
+            onClick={() => setRuleView(null)}
+          />
+          <div className="relative flex max-h-[85vh] w-full max-w-2xl flex-col rounded-2xl border border-line bg-surface shadow-xl">
+            <div className="border-b border-line px-4 py-3">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="font-semibold">Aturan skor KPI</h3>
+                  <p className="mt-1 text-xs text-ink-muted">
+                    {deptPrintLabel}
+                    {ruleView.functionId
+                      ? ` · ${functions.find((item) => item.id === ruleView.functionId)?.name ?? "Fungsi"}`
+                      : " · semua fungsi"}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRuleView(null)}
+                  className="rounded-lg border border-line px-2.5 py-1 text-xs"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+              {groupKpiFunctions(
+                functions.filter(
+                  (item) =>
+                    !ruleView.functionId || item.id === ruleView.functionId,
+                ),
+                majuGroups,
+              )
+                .filter(({ items }) => !ruleView.functionId || items.length > 0)
+                .map(({ group, items }) => (
+                <section key={group.code}>
+                  <p className="text-xs font-semibold text-ink-muted">
+                    {group.code} — {group.name}
+                    <span className="font-normal">
+                      {" "}
+                      · bobot grup {group.weightPercent}%
+                    </span>
+                  </p>
+                  {items.length === 0 ? (
+                    <p className="mt-2 text-sm text-ink-muted">
+                      Belum ada fungsi di grup ini.
+                    </p>
+                  ) : (
+                    items.map((fn) => {
+                      const rules = uniqueDepartmentScoreRules(
+                        deptIndicators.filter(
+                          (indicator) => indicator.kpiFunctionId === fn.id,
+                        ),
+                      );
+                      return (
+                        <div
+                          key={fn.id}
+                          className="mt-2 rounded-xl border border-line px-3 py-3"
+                        >
+                          <p className="font-medium">
+                            {fn.name}
+                            <span className="ml-2 text-xs font-normal text-ink-muted">
+                              bobot fungsi {fn.weightPercent}%
+                            </span>
+                          </p>
+                          {fn.focus ? (
+                            <p className="mt-0.5 text-xs text-ink-muted">{fn.focus}</p>
+                          ) : null}
+                          {rules.length === 0 ? (
+                            <p className="mt-2 text-sm text-ink-muted">
+                              Belum ada aturan skor pada fungsi ini.
+                            </p>
+                          ) : (
+                            <ul className="mt-2 space-y-2">
+                              {rules.map((indicator) => {
+                                const source = dataSourceBadgeLabel(
+                                  indicator.metricType,
+                                  indicator.config,
+                                );
+                                return (
+                                  <li
+                                    key={indicator.id}
+                                    className="rounded-lg bg-bg-elevated/70 px-3 py-2"
+                                  >
+                                    <p className="text-sm font-medium">
+                                      {indicator.config.code
+                                        ? `${indicator.config.code} · `
+                                        : ""}
+                                      {indicator.name}
+                                    </p>
+                                    <p className="mt-0.5 text-xs text-ink-muted">
+                                      {jabatanLabel(indicator)} · bobot{" "}
+                                      {indicator.weightPercent}% · {source.label}
+                                      {indicator.config.defaultTarget != null
+                                        ? ` · target ${indicator.config.defaultTarget}${indicator.config.unit ? ` ${indicator.config.unit}` : ""}`
+                                        : ""}
+                                    </p>
+                                    {indicator.description ? (
+                                      <p className="mt-1 text-xs leading-snug">
+                                        {indicator.description}
+                                      </p>
+                                    ) : null}
+                                    <p className="mt-1 text-xs leading-snug text-ink-muted">
+                                      {indicatorRuleText(indicator)}
+                                    </p>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </section>
+              ))}
+            </div>
+          </div>
+        </div>
+      ) : null}
       {scoreRuleOpen ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <button
@@ -4100,7 +4310,7 @@ export function DepartmentKpiWorkspace({
             <div className="border-b border-line px-4 py-3">
               <h3 className="font-semibold">Pilih aturan skor KPI</h3>
               <p className="mt-1 text-xs text-ink-muted">
-                Hanya aturan departemen yang sedang dipilih.
+                Aturan skor {deptPrintLabel}. Satu aturan ditampilkan sekali.
               </p>
               <input
                 autoFocus
@@ -4120,7 +4330,13 @@ export function DepartmentKpiWorkspace({
                   const fn = functions.find(
                     (item) => item.id === indicator.kpiFunctionId,
                   );
-                  const selected = indicator.id === scoreIndicatorId;
+                  const selected =
+                    indicator.id === scoreIndicatorId ||
+                    deptIndicators.some(
+                      (item) =>
+                        item.id === scoreIndicatorId &&
+                        sameDepartmentScoreRule(item, indicator),
+                    );
                   return (
                     <button
                       key={indicator.id}
