@@ -1077,6 +1077,7 @@ function removeUnjukKerjaAutoIndicators() {
 
 /** Pastikan template skor dept yang sudah didukung terisi */
 export function ensureDepartmentScoreRules() {
+  listDepartments(true);
   ensureBuiltInScoreTemplates();
   ensureMekanikScoreRules();
   ensureITScoreRules();

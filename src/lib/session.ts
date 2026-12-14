@@ -28,8 +28,8 @@ function applyDepartmentScoreRules() {
 }
 
 export const getSessionUser = cache(async (): Promise<SessionUser | null> => {
-  applyDepartmentScoreRules();
   const jar = await cookies();
+  applyDepartmentScoreRules();
   const token = jar.get(SESSION_COOKIE)?.value;
   return getUserBySessionToken(token);
 });
