@@ -19,6 +19,17 @@ import {
 } from "./kpi-it-maju-template";
 import { inferMajuGroup } from "./kpi-maju";
 import {
+  MEETING_SCHEDULE_CODE,
+  MEETING_SCHEDULE_NAME,
+  MEETING_SCHEDULE_NOTES,
+  meetingScheduleIndicatorConfig,
+} from "./meeting-score";
+import {
+  WORK_REPORT_CODE,
+  WORK_REPORT_NAME,
+  workReportIndicatorConfig,
+} from "./work-report-score";
+import {
   ensureDepartmentKpiTemplates,
   listDepartments,
   listKpiFunctions,
@@ -747,6 +758,180 @@ export function ensureMajuWorkbookRules() {
   }
 }
 
+/** Fungsi Unjuk Kerja, atau Hasil Kerja Utama bila itu satu-satunya grup U. */
+function ensureUnjukKerjaFunctionId(departmentId: string): string {
+  const db = getDb();
+  const named = db
+    .prepare(
+      `SELECT id FROM kpi_functions
+       WHERE department_id = ? AND active = 1
+         AND lower(name) IN ('unjuk kerja', 'hasil kerja utama')
+       ORDER BY CASE lower(name) WHEN 'unjuk kerja' THEN 0 ELSE 1 END
+       LIMIT 1`,
+    )
+    .get(departmentId) as { id: string } | undefined;
+  if (named) return named.id;
+  const only = db
+    .prepare(
+      `SELECT id FROM kpi_functions
+       WHERE department_id = ? AND active = 1 AND group_code = 'U'`,
+    )
+    .all(departmentId) as Array<{ id: string }>;
+  if (only.length === 1) return only[0].id;
+  const id = randomUUID();
+  db.prepare(
+    `INSERT INTO kpi_functions
+      (id, department_id, name, weight_percent, group_code, focus, sort_order, active)
+     VALUES (?, ?, 'Unjuk Kerja', 50, 'U', ?, 4, 1)`,
+  ).run(id, departmentId, MEETING_SCHEDULE_NOTES);
+  return id;
+}
+
+function scoreJabatanIds(departmentId: string): Array<string | null> {
+  const rows = getDb()
+    .prepare(
+      `SELECT DISTINCT jabatan_id AS jabatan_id
+       FROM kpi_score_indicators
+       WHERE department_id = ? AND active = 1
+         AND jabatan_id IS NOT NULL AND trim(jabatan_id) != ''`,
+    )
+    .all(departmentId) as Array<{ jabatan_id: string }>;
+  return [null, ...rows.map((row) => row.jabatan_id)];
+}
+
+/** Pasang indikator ketepatan jadwal notulen pada fungsi Unjuk Kerja setiap departemen. */
+export function ensureMeetingScheduleIndicators() {
+  const db = getDb();
+  const depts = db
+    .prepare("SELECT id FROM departments WHERE active = 1")
+    .all() as Array<{ id: string }>;
+  const now = new Date().toISOString();
+  const configJson = JSON.stringify(meetingScheduleIndicatorConfig());
+  const description =
+    "Bahasan notulen yang PIC-nya karyawan ini. Tepat waktu 100%. Lewat jadwal mengurangi nilai.";
+
+  const tx = db.transaction(() => {
+    for (const dept of depts) {
+      const fn = { id: ensureUnjukKerjaFunctionId(dept.id) };
+      const jabatanIds = scoreJabatanIds(dept.id);
+
+      for (const jabatanId of jabatanIds) {
+        const existing = db
+          .prepare(
+            `SELECT id FROM kpi_score_indicators
+             WHERE department_id = ? AND kpi_function_id = ?
+               AND (
+                 json_extract(config_json, '$.code') = ?
+                 OR json_extract(config_json, '$.dataSource') = 'meeting'
+               )
+               AND (
+                 (? IS NULL AND (jabatan_id IS NULL OR trim(jabatan_id) = ''))
+                 OR jabatan_id = ?
+               )
+             LIMIT 1`,
+          )
+          .get(dept.id, fn.id, MEETING_SCHEDULE_CODE, jabatanId, jabatanId) as
+          | { id: string }
+          | undefined;
+        if (existing) {
+          db.prepare(
+            `UPDATE kpi_score_indicators SET
+              name = ?, description = ?, metric_type = 'weighted_leaf',
+              config_json = ?, active = 1, updated_at = ?
+             WHERE id = ?`,
+          ).run(
+            MEETING_SCHEDULE_NAME,
+            description,
+            configJson,
+            now,
+            existing.id,
+          );
+          continue;
+        }
+        db.prepare(
+          `INSERT INTO kpi_score_indicators (
+            id, department_id, kpi_function_id, name, description,
+            weight_percent, metric_type, config_json, sort_order, active,
+            jabatan_id, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, 20, 'weighted_leaf', ?, 90, 1, ?, ?, ?)`,
+        ).run(
+          randomUUID(),
+          dept.id,
+          fn.id,
+          MEETING_SCHEDULE_NAME,
+          description,
+          configJson,
+          jabatanId,
+          now,
+          now,
+        );
+      }
+    }
+  });
+  tx();
+}
+
+/** Pasang skor laporan kerja di Unjuk Kerja / Hasil Kerja Utama, terpisah dari kedisiplinan. */
+export function ensureWorkReportIndicators() {
+  const db = getDb();
+  const depts = db
+    .prepare("SELECT id FROM departments WHERE active = 1")
+    .all() as Array<{ id: string }>;
+  const now = new Date().toISOString();
+  const configJson = JSON.stringify(workReportIndicatorConfig());
+  const description =
+    "Kelengkapan Lapor WhatsApp. Skor sama dengan Laporan Kerja Harian di kedisiplinan, dan ikut dihitung di Unjuk Kerja.";
+
+  const tx = db.transaction(() => {
+    for (const dept of depts) {
+      const functionId = ensureUnjukKerjaFunctionId(dept.id);
+      for (const jabatanId of scoreJabatanIds(dept.id)) {
+        const existing = db
+          .prepare(
+            `SELECT id FROM kpi_score_indicators
+             WHERE department_id = ? AND kpi_function_id = ?
+               AND json_extract(config_json, '$.code') = ?
+               AND (
+                 (? IS NULL AND (jabatan_id IS NULL OR trim(jabatan_id) = ''))
+                 OR jabatan_id = ?
+               )
+             LIMIT 1`,
+          )
+          .get(dept.id, functionId, WORK_REPORT_CODE, jabatanId, jabatanId) as
+          | { id: string }
+          | undefined;
+        if (existing) {
+          db.prepare(
+            `UPDATE kpi_score_indicators SET
+              name = ?, description = ?, metric_type = 'weighted_leaf',
+              config_json = ?, active = 1, updated_at = ?
+             WHERE id = ?`,
+          ).run(WORK_REPORT_NAME, description, configJson, now, existing.id);
+          continue;
+        }
+        db.prepare(
+          `INSERT INTO kpi_score_indicators (
+            id, department_id, kpi_function_id, name, description,
+            weight_percent, metric_type, config_json, sort_order, active,
+            jabatan_id, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, 20, 'weighted_leaf', ?, 91, 1, ?, ?, ?)`,
+        ).run(
+          randomUUID(),
+          dept.id,
+          functionId,
+          WORK_REPORT_NAME,
+          description,
+          configJson,
+          jabatanId,
+          now,
+          now,
+        );
+      }
+    }
+  });
+  tx();
+}
+
 /** Pastikan template skor dept yang sudah didukung terisi */
 export function ensureDepartmentScoreRules() {
   ensureBuiltInScoreTemplates();
@@ -757,6 +942,8 @@ export function ensureDepartmentScoreRules() {
   ensureGraphicDesignScoreRules();
   ensureMajuWorkbookRules();
   ensureDisciplineScoreIndicators();
+  ensureMeetingScheduleIndicators();
+  ensureWorkReportIndicators();
   ensureActivityIndicatorSources();
   hideCombinedDisciplineWhereAndalExists();
 }

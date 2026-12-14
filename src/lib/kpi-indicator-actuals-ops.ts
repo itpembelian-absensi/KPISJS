@@ -2,6 +2,9 @@ import { randomUUID } from "crypto";
 import { getDb } from "./db";
 import {
   attendanceIndicatorActual,
+  dailyReportCoverage,
+  dailyReportDisciplineScore,
+  todayIsoJakarta,
   type DisciplineBreakdown,
 } from "./discipline-score";
 import {
@@ -15,7 +18,22 @@ import {
   computeIndicatorScore,
   indicatorsForStaffScore,
 } from "./kpi-score-compute";
-import { listKpiScoreIndicators } from "./kpi-score-ops";
+import {
+  ensureMeetingScheduleIndicators,
+  ensureWorkReportIndicators,
+  listKpiScoreIndicators,
+} from "./kpi-score-ops";
+import {
+  isMeetingScheduleIndicator,
+  meetingSchedulePeriods,
+  meetingScheduleScore,
+  type MeetingScheduleItem,
+} from "./meeting-score";
+import { isWorkReportIndicator } from "./work-report-score";
+import {
+  disciplinePeriodFromDate,
+  disciplinePeriodRange,
+} from "./discipline-period";
 import { listKpiActivities, upsertKpiAssessment } from "./kpi-ops";
 import {
   activityActualValueForIndicator,
@@ -716,10 +734,355 @@ export function syncTicketScoreActuals(opts?: {
   return { departments, periods, staffSynced, itemsWritten };
 }
 
+function loadMeetingScheduleItems(): MeetingScheduleItem[] {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT id, due_date, status, updated_at, owner_staff_id, owner_staff_ids_json
+       FROM meeting_items
+       WHERE trim(due_date) != ''`,
+    )
+    .all() as Array<{
+    id: string;
+    due_date: string;
+    status: string;
+    updated_at: string;
+    owner_staff_id: string | null;
+    owner_staff_ids_json: string | null;
+  }>;
+  const doneRows = db
+    .prepare(
+      `SELECT item_id, session_date
+       FROM meeting_item_sessions
+       WHERE COALESCE(hidden, 0) = 0 AND status = 'done'`,
+    )
+    .all() as Array<{ item_id: string; session_date: string }>;
+  const doneOn = new Map<string, string>();
+  for (const row of doneRows) {
+    const day = row.session_date.slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
+    const current = doneOn.get(row.item_id);
+    if (!current || day < current) doneOn.set(row.item_id, day);
+  }
+
+  return rows.map((row) => {
+    let owners: string[] = [];
+    try {
+      const parsed = JSON.parse(row.owner_staff_ids_json || "[]") as unknown;
+      if (Array.isArray(parsed)) {
+        owners = parsed.map((id) => String(id || "").trim()).filter(Boolean);
+      }
+    } catch {
+      owners = [];
+    }
+    if (owners.length === 0 && row.owner_staff_id?.trim()) {
+      owners = [row.owner_staff_id.trim()];
+    }
+    const updated = row.updated_at.slice(0, 10);
+    return {
+      dueDate: row.due_date.slice(0, 10),
+      status: row.status,
+      updatedAt: row.updated_at,
+      ownerStaffIds: [...new Set(owners)],
+      doneOn:
+        row.status === "done"
+          ? doneOn.get(row.id) ||
+            (/^\d{4}-\d{2}-\d{2}$/.test(updated) ? updated : "")
+          : "",
+    };
+  });
+}
+
+/** Hitung ulang ketepatan jadwal notulen tiap PIC ke indikator Unjuk Kerja. */
+export function syncMeetingScheduleActuals(): {
+  staffSynced: number;
+  itemsWritten: number;
+} {
+  ensureMeetingScheduleIndicators();
+  const items = loadMeetingScheduleItems();
+  const periods = meetingSchedulePeriods(items);
+  const db = getDb();
+  const adminIds = new Set(listAdminStaffIds());
+  const staff = db
+    .prepare(
+      `SELECT id, department_id, jabatan_id
+       FROM staff WHERE active = 1 AND department_id != ''`,
+    )
+    .all() as Array<{
+    id: string;
+    department_id: string;
+    jabatan_id: string | null;
+  }>;
+  const indicators = listKpiScoreIndicators().filter(
+    (indicator) => indicator.active && isMeetingScheduleIndicator(indicator),
+  );
+  let staffSynced = 0;
+  let itemsWritten = 0;
+  const now = new Date().toISOString();
+
+  const tx = db.transaction(() => {
+    for (const member of staff) {
+      if (adminIds.has(member.id)) continue;
+      const mine = indicators.filter(
+        (indicator) =>
+          indicator.departmentId === member.department_id &&
+          (!indicator.jabatanId || indicator.jabatanId === member.jabatan_id),
+      );
+      if (mine.length === 0) continue;
+      const kept = new Set<string>();
+      let wrote = false;
+      for (const periodLabel of periods) {
+        const score = meetingScheduleScore(items, member.id, periodLabel);
+        if (score.percent == null) continue;
+        kept.add(periodLabel);
+        const notes = `${score.onTime} tepat waktu, ${score.late} lewat jadwal, dari ${score.total} bahasan.`;
+        for (const indicator of mine) {
+          const existing = db
+            .prepare(
+              `SELECT id FROM kpi_indicator_actuals
+               WHERE staff_id = ? AND period_label = ? AND indicator_id = ?`,
+            )
+            .get(member.id, periodLabel, indicator.id) as
+            | { id: string }
+            | undefined;
+          if (existing) {
+            db.prepare(
+              `UPDATE kpi_indicator_actuals SET
+                department_id = ?, actual_value = ?, computed_score = ?,
+                notes = ?, updated_by = ?, updated_at = ?
+               WHERE id = ?`,
+            ).run(
+              member.department_id,
+              score.percent,
+              score.percent,
+              notes,
+              "Sistem · notulen",
+              now,
+              existing.id,
+            );
+          } else {
+            db.prepare(
+              `INSERT INTO kpi_indicator_actuals (
+                id, department_id, staff_id, period_label, indicator_id,
+                actual_value, target_override, computed_score, notes,
+                updated_by, created_at, updated_at
+              ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`,
+            ).run(
+              randomUUID(),
+              member.department_id,
+              member.id,
+              periodLabel,
+              indicator.id,
+              score.percent,
+              score.percent,
+              notes,
+              "Sistem · notulen",
+              now,
+              now,
+            );
+          }
+          itemsWritten += 1;
+          wrote = true;
+        }
+      }
+      for (const indicator of mine) {
+        const stale = db
+          .prepare(
+            `SELECT id, period_label FROM kpi_indicator_actuals
+             WHERE staff_id = ? AND indicator_id = ?`,
+          )
+          .all(member.id, indicator.id) as Array<{
+          id: string;
+          period_label: string;
+        }>;
+        for (const row of stale) {
+          if (kept.has(row.period_label)) continue;
+          db.prepare("DELETE FROM kpi_indicator_actuals WHERE id = ?").run(row.id);
+        }
+      }
+      if (wrote) staffSynced += 1;
+    }
+  });
+  tx();
+  return { staffSynced, itemsWritten };
+}
+
+/** Salin skor Laporan Kerja Harian ke indikator Unjuk Kerja. Kedisiplinan tidak diubah. */
+export function syncWorkReportActuals(): {
+  staffSynced: number;
+  itemsWritten: number;
+} {
+  ensureWorkReportIndicators();
+  const db = getDb();
+  const asOf = todayIsoJakarta();
+  const reportRows = db
+    .prepare(
+      `SELECT u.staff_id AS staff_id, substr(r.report_date, 1, 10) AS report_date
+       FROM kpi_wa_reports r
+       INNER JOIN users u ON u.id = r.user_id
+       WHERE u.staff_id IS NOT NULL AND trim(u.staff_id) != ''`,
+    )
+    .all() as Array<{ staff_id: string; report_date: string }>;
+  const holidayRows = db
+    .prepare(
+      `SELECT staff_id, work_date FROM attendance_records WHERE status = 'holiday'`,
+    )
+    .all() as Array<{ staff_id: string; work_date: string }>;
+  const summaryRows = db
+    .prepare(
+      `SELECT staff_id, period_label FROM attendance_period_summaries`,
+    )
+    .all() as Array<{ staff_id: string; period_label: string }>;
+
+  const reportsByStaff = new Map<string, string[]>();
+  const holidaysByStaff = new Map<string, string[]>();
+  const periodsByStaff = new Map<string, Set<string>>();
+  const addPeriod = (staffId: string, period: string) => {
+    if (!/^\d{4}-\d{2}$/.test(period)) return;
+    const set = periodsByStaff.get(staffId) ?? new Set<string>();
+    set.add(period);
+    periodsByStaff.set(staffId, set);
+  };
+  for (const row of reportRows) {
+    const day = row.report_date.slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
+    const list = reportsByStaff.get(row.staff_id) ?? [];
+    list.push(day);
+    reportsByStaff.set(row.staff_id, list);
+    addPeriod(row.staff_id, disciplinePeriodFromDate(day));
+  }
+  for (const row of holidayRows) {
+    const list = holidaysByStaff.get(row.staff_id) ?? [];
+    list.push(row.work_date.slice(0, 10));
+    holidaysByStaff.set(row.staff_id, list);
+  }
+  for (const row of summaryRows) addPeriod(row.staff_id, row.period_label);
+
+  const adminIds = new Set(listAdminStaffIds());
+  const staff = db
+    .prepare(
+      `SELECT id, department_id, jabatan_id
+       FROM staff WHERE active = 1 AND department_id != ''`,
+    )
+    .all() as Array<{
+    id: string;
+    department_id: string;
+    jabatan_id: string | null;
+  }>;
+  const indicators = listKpiScoreIndicators().filter(
+    (indicator) => indicator.active && isWorkReportIndicator(indicator),
+  );
+  let staffSynced = 0;
+  let itemsWritten = 0;
+  const now = new Date().toISOString();
+
+  const tx = db.transaction(() => {
+    for (const member of staff) {
+      if (adminIds.has(member.id)) continue;
+      const mine = indicators.filter(
+        (indicator) =>
+          indicator.departmentId === member.department_id &&
+          (!indicator.jabatanId || indicator.jabatanId === member.jabatan_id),
+      );
+      if (mine.length === 0) continue;
+      const periods = periodsByStaff.get(member.id);
+      if (!periods || periods.size === 0) continue;
+      const kept = new Set<string>();
+      let wrote = false;
+      for (const periodLabel of periods) {
+        const range = disciplinePeriodRange(periodLabel);
+        const coverage = dailyReportCoverage({
+          start: range.start,
+          end: range.end,
+          holidayDates: holidaysByStaff.get(member.id) ?? [],
+          reportDates: reportsByStaff.get(member.id) ?? [],
+          asOf,
+        });
+        if (coverage.requiredDays === 0) continue;
+        const score = dailyReportDisciplineScore(coverage.percent);
+        kept.add(periodLabel);
+        const notes = `Lapor WA ${coverage.coveredDays}/${coverage.requiredDays} tanggal (${coverage.percent}%). Skala sama dengan kedisiplinan.`;
+        for (const indicator of mine) {
+          const existing = db
+            .prepare(
+              `SELECT id FROM kpi_indicator_actuals
+               WHERE staff_id = ? AND period_label = ? AND indicator_id = ?`,
+            )
+            .get(member.id, periodLabel, indicator.id) as
+            | { id: string }
+            | undefined;
+          if (existing) {
+            db.prepare(
+              `UPDATE kpi_indicator_actuals SET
+                department_id = ?, actual_value = ?, computed_score = ?,
+                notes = ?, updated_by = ?, updated_at = ?
+               WHERE id = ?`,
+            ).run(
+              member.department_id,
+              score,
+              score,
+              notes,
+              "Sistem · laporan kerja",
+              now,
+              existing.id,
+            );
+          } else {
+            db.prepare(
+              `INSERT INTO kpi_indicator_actuals (
+                id, department_id, staff_id, period_label, indicator_id,
+                actual_value, target_override, computed_score, notes,
+                updated_by, created_at, updated_at
+              ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`,
+            ).run(
+              randomUUID(),
+              member.department_id,
+              member.id,
+              periodLabel,
+              indicator.id,
+              score,
+              score,
+              notes,
+              "Sistem · laporan kerja",
+              now,
+              now,
+            );
+          }
+          itemsWritten += 1;
+          wrote = true;
+        }
+      }
+      for (const indicator of mine) {
+        const stale = db
+          .prepare(
+            `SELECT id, period_label FROM kpi_indicator_actuals
+             WHERE staff_id = ? AND indicator_id = ?`,
+          )
+          .all(member.id, indicator.id) as Array<{
+          id: string;
+          period_label: string;
+        }>;
+        for (const row of stale) {
+          if (kept.has(row.period_label)) continue;
+          db.prepare("DELETE FROM kpi_indicator_actuals WHERE id = ?").run(row.id);
+        }
+      }
+      if (wrote) staffSynced += 1;
+    }
+  });
+  tx();
+  return { staffSynced, itemsWritten };
+}
+
 let autoScoreSyncAt = 0;
 
 /** Sinkron tiket dan kegiatan paling sering sekali semenit, supaya buka menu tidak menghitung ulang semuanya. */
 export function syncAutoScoreActualsIfStale(maxAgeMs = 60_000) {
+  try {
+    syncMeetingScheduleActuals();
+    syncWorkReportActuals();
+  } catch (error) {
+    console.error("Skor notulen atau laporan kerja gagal dihitung", error);
+  }
   const now = Date.now();
   if (now - autoScoreSyncAt < maxAgeMs) return;
   autoScoreSyncAt = now;

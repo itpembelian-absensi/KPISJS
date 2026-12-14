@@ -18,6 +18,8 @@ import {
   activityInScorePeriod,
   isActivitySourcedIndicator,
 } from "@/lib/activity-score-metrics";
+import { isMeetingScheduleIndicator } from "@/lib/meeting-score";
+import { isWorkReportIndicator } from "@/lib/work-report-score";
 import {
   buildDisciplinePeriodOptions,
   disciplinePeriodFromDate,
@@ -1426,7 +1428,9 @@ export function DepartmentKpiWorkspace({
           (i) =>
             i.metricType !== "attendance" &&
             !isTicketSourcedIndicator(i) &&
-            !isActivitySourcedIndicator(i),
+            !isActivitySourcedIndicator(i) &&
+            !isMeetingScheduleIndicator(i) &&
+            !isWorkReportIndicator(i),
         )
         .map((ind) => {
           const raw = actualDrafts[ind.id]?.trim();
@@ -3197,7 +3201,9 @@ export function DepartmentKpiWorkspace({
                                   const readonly =
                                     ind.metricType === "attendance" ||
                                     isTicketSourcedIndicator(ind) ||
-                                    isActivitySourcedIndicator(ind);
+                                    isActivitySourcedIndicator(ind) ||
+                                    isMeetingScheduleIndicator(ind) ||
+                                    isWorkReportIndicator(ind);
                                   const srcBadge = dataSourceBadgeLabel(
                                     ind.metricType,
                                     ind.config,

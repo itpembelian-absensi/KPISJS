@@ -98,6 +98,7 @@ export type KpiScoreMetricType =
  * - ticket: otomatis dari modul tiket (SLA, response, satisfaction, non-repeat)
  * - activity: otomatis dari kegiatan tertaut fungsi (judul relevan, mis. backup/patch)
  * - project: dirancang otomatis (jika belum terhubung, masih bisa diisi manual)
+ * - meeting: otomatis dari ketepatan jadwal PIC di notulen
  */
 export type KpiScoreDataSource =
   | "manual"
@@ -105,7 +106,8 @@ export type KpiScoreDataSource =
   | "ticket"
   | "activity"
   | "project"
-  | "wa_report";
+  | "wa_report"
+  | "meeting";
 
 export type KpiScoreBand = {
   /** Nilai minimum capaian (unit / persen / skor) */

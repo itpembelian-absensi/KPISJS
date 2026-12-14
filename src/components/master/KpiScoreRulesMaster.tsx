@@ -358,8 +358,8 @@ export function KpiScoreRulesMaster({
           <p className="text-[11px] text-ink-muted">
             <strong>Manual</strong> = diisi di Penilaian &amp; Skor.{" "}
             <strong>Absensi</strong>, <strong>Lapor WhatsApp</strong>,{" "}
-            <strong>Ticket</strong>, dan <strong>Kegiatan</strong> sudah
-            terhubung otomatis. Laporan kerja harian wajib satu bukti per
+            <strong>Ticket</strong>, <strong>Kegiatan</strong>, dan{" "}
+            <strong>Notulen</strong> sudah terhubung otomatis. Laporan kerja harian wajib satu bukti per
             tanggal pada periode 21–20, kecuali hari libur. Project masih
             rencana (sementara bisa diisi manual).
           </p>

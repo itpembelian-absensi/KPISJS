@@ -586,6 +586,7 @@ export const DATA_SOURCE_LABEL: Record<KpiScoreDataSource, string> = {
   activity: "Otomatis · Kegiatan",
   project: "Otomatis · Project",
   wa_report: "Otomatis · Lapor WhatsApp",
+  meeting: "Otomatis · Notulen",
 };
 
 /** Sumber yang sudah benar-benar terhubung ke data sistem */
@@ -596,6 +597,7 @@ export const DATA_SOURCE_WIRED: Record<KpiScoreDataSource, boolean> = {
   activity: true,
   project: false,
   wa_report: true,
+  meeting: true,
 };
 
 export function resolveIndicatorDataSource(
