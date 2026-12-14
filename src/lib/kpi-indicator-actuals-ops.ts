@@ -18,11 +18,7 @@ import {
   computeIndicatorScore,
   indicatorsForStaffScore,
 } from "./kpi-score-compute";
-import {
-  ensureMeetingScheduleIndicators,
-  ensureWorkReportIndicators,
-  listKpiScoreIndicators,
-} from "./kpi-score-ops";
+import { listKpiScoreIndicators } from "./kpi-score-ops";
 import {
   isMeetingScheduleIndicator,
   meetingSchedulePeriods,
@@ -798,7 +794,6 @@ export function syncMeetingScheduleActuals(): {
   staffSynced: number;
   itemsWritten: number;
 } {
-  ensureMeetingScheduleIndicators();
   const items = loadMeetingScheduleItems();
   const periods = meetingSchedulePeriods(items);
   const db = getDb();
@@ -912,7 +907,6 @@ export function syncWorkReportActuals(): {
   staffSynced: number;
   itemsWritten: number;
 } {
-  ensureWorkReportIndicators();
   const db = getDb();
   const asOf = todayIsoJakarta();
   const reportRows = db
@@ -1123,12 +1117,6 @@ export function syncActivityScoreActuals(opts?: {
   let itemsWritten = 0;
 
   for (const dept of depts) {
-    const indicators = listKpiScoreIndicators(dept.id).filter(
-      (i) => i.active && isActivitySourcedIndicator(i),
-    );
-    if (indicators.length === 0) continue;
-    departments += 1;
-
     const allIndicators = listKpiScoreIndicators(dept.id).filter(
       (i) => i.active,
     );
@@ -1136,6 +1124,17 @@ export function syncActivityScoreActuals(opts?: {
       departmentId: dept.id,
       adminStaffIds,
     });
+    const linkedIds = new Set(
+      deptActivities
+        .map((activity) => activity.scoreIndicatorId)
+        .filter((id): id is string => Boolean(id)),
+    );
+    const indicators = allIndicators.filter(
+      (indicator) =>
+        isActivitySourcedIndicator(indicator) || linkedIds.has(indicator.id),
+    );
+    if (indicators.length === 0) continue;
+    departments += 1;
     const periodList = opts?.periodLabel
       ? [opts.periodLabel]
       : activityPeriodLabels(deptActivities);

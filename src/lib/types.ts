@@ -323,6 +323,8 @@ export interface KpiActivity {
   departmentId: string;
   projectId: string | null;
   kpiFunctionId: string | null;
+  /** Aturan skor KPI yang dihitung dari kegiatan ini. */
+  scoreIndicatorId: string | null;
   title: string;
   description: string;
   status: KpiActivityStatus;

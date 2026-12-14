@@ -13,6 +13,7 @@ import {
   listKpiActivities,
   upsertKpiActivity,
 } from "@/lib/kpi-ops";
+import { listKpiScoreIndicators } from "@/lib/kpi-score-ops";
 import type { KpiActivityFrequency, KpiActivityStatus } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -87,12 +88,27 @@ export async function POST(req: NextRequest) {
     const departmentId = String(body.departmentId);
     const denied = assertDeptAccess(gate.user, departmentId);
     if (denied) return denied;
+    const scoreIndicatorId = String(body.scoreIndicatorId || "").trim();
+    let kpiFunctionId = body.kpiFunctionId ? String(body.kpiFunctionId) : null;
+    if (scoreIndicatorId) {
+      const indicator = listKpiScoreIndicators(departmentId).find(
+        (item) => item.id === scoreIndicatorId && item.active,
+      );
+      if (!indicator) {
+        return NextResponse.json(
+          { error: "Aturan skor tidak ditemukan di departemen ini" },
+          { status: 400 },
+        );
+      }
+      kpiFunctionId = indicator.kpiFunctionId;
+    }
     const result = upsertKpiActivity({
       id: body.id,
       title: String(body.title),
       departmentId,
       projectId: body.projectId || null,
-      kpiFunctionId: body.kpiFunctionId || null,
+      kpiFunctionId,
+      scoreIndicatorId: scoreIndicatorId || null,
       description: String(body.description || ""),
       status: (body.status || "in_progress") as KpiActivityStatus,
       frequency: (body.frequency || "daily") as KpiActivityFrequency,

@@ -727,6 +727,9 @@ function createSchema(db: Database.Database) {
   if (!actNames.has("detail_json")) {
     db.exec("ALTER TABLE kpi_activities ADD COLUMN detail_json TEXT");
   }
+  if (!actNames.has("score_indicator_id")) {
+    db.exec("ALTER TABLE kpi_activities ADD COLUMN score_indicator_id TEXT");
+  }
 
   const deptCols = db
     .prepare("PRAGMA table_info(departments)")

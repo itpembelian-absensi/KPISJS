@@ -2,12 +2,14 @@ import { Suspense } from "react";
 import { KpiFunctionMaster } from "@/components/master/KpiFunctionMaster";
 import { listMajuGroups } from "@/lib/kpi-maju-ops";
 import { requireMasterAccess } from "@/lib/session";
+import { ensureDepartmentScoreRules } from "@/lib/kpi-score-ops";
 import { listDepartments, listKpiFunctions } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
 export default async function KpiFunctionsMasterPage() {
   await requireMasterAccess();
+  ensureDepartmentScoreRules();
   const departments = listDepartments(true);
   const kpiFunctions = listKpiFunctions();
 

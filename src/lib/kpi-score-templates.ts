@@ -550,13 +550,6 @@ export const IT_SCORE_TEMPLATE: ScoreFunctionTemplate[] = [
       ),
     ],
   },
-  {
-    name: "Kedisiplinan & Kehadiran",
-    weightPercent: 5,
-    focus: DISCIPLINE_FOCUS,
-    sortOrder: 5,
-    indicators: disciplineScoreIndicators(),
-  },
 ];
 
 export const SCORE_TEMPLATE_BY_CODE: Record<string, ScoreFunctionTemplate[]> = {

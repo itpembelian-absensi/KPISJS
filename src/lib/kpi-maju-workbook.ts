@@ -6435,55 +6435,67 @@ export const MAJU_WORKBOOK: MajuWorkbookSheet[] = [
         "name": "Andal",
         "weightPercent": 10,
         "groupCode": "A",
-        "focus": "Kehadiran, ketepatan waktu, dan laporan harian",
+        "focus": "Kehadiran, ketepatan waktu, laporan harian, dan pelanggaran. Otomatis dari absensi dan Lapor WhatsApp.",
         "sortOrder": 2,
         "indicators": [
           {
             "name": "Kehadiran",
-            "description": "Rekap absensi Talenta",
-            "weightPercent": 34,
-            "metricType": "ratio",
+            "description": "Persen hari hadir dari hari kerja. 100% hadir = skor 100.",
+            "weightPercent": 25,
+            "metricType": "attendance",
             "sortOrder": 1,
             "config": {
               "code": "A1",
               "unit": "%",
-              "dataSource": "manual",
+              "dataSource": "attendance",
+              "disciplinePart": "attendance",
               "jabatanName": "IT Manager",
-              "rule": "ratio",
-              "direction": "higher",
-              "defaultTarget": 98
+              "notes": "Skor = (hari hadir ÷ hari kerja) × 100. Hari libur tidak dihitung."
             }
           },
           {
             "name": "Masuk tepat waktu",
-            "description": "Rekap jam masuk Talenta",
-            "weightPercent": 33,
-            "metricType": "ratio",
+            "description": "Jumlah keterlambatan. Target 0 kali.",
+            "weightPercent": 25,
+            "metricType": "attendance",
             "sortOrder": 2,
             "config": {
               "code": "A2",
               "unit": "%",
-              "dataSource": "manual",
+              "dataSource": "attendance",
+              "disciplinePart": "lateness",
               "jabatanName": "IT Manager",
-              "rule": "ratio",
-              "direction": "higher",
-              "defaultTarget": 95
+              "notes": "Skala per kali, target 0. 0 kali = 100, 1 = 90, 2 = 80, 3 = 65, 4 = 50, 5 = 30, 6 kali atau lebih = 0."
             }
           },
           {
             "name": "Laporan kerja harian terkirim",
-            "description": "Tab Lapor WhatsApp",
-            "weightPercent": 33,
-            "metricType": "ratio",
+            "description": "Kelengkapan Lapor WhatsApp. Satu laporan per tanggal pada periode 21–20, kecuali hari libur. Target 100%.",
+            "weightPercent": 25,
+            "metricType": "attendance",
             "sortOrder": 3,
             "config": {
               "code": "A3",
               "unit": "%",
-              "dataSource": "manual",
+              "dataSource": "wa_report",
+              "disciplinePart": "daily_report",
               "jabatanName": "IT Manager",
-              "rule": "ratio",
-              "direction": "higher",
-              "defaultTarget": 95
+              "notes": "Dari Lapor WhatsApp. Wajib ada laporan pada setiap tanggal periode 21–20, kecuali hari libur di absensi. Tanggal setelah hari ini belum dihitung. Target 100%. 100% = 100, 95–<100% = 90, 90–<95% = 75, 80–<90% = 50, di bawah 80% = 0."
+            }
+          },
+          {
+            "name": "Pelanggaran Aturan",
+            "description": "Tingkat pelanggaran. Target tidak ada.",
+            "weightPercent": 25,
+            "metricType": "attendance",
+            "sortOrder": 4,
+            "config": {
+              "code": "A4",
+              "unit": "%",
+              "dataSource": "attendance",
+              "disciplinePart": "violation",
+              "jabatanName": "IT Manager",
+              "notes": "Diisi di Master Absensi per periode. Target tidak ada. tidak ada = 100, teguran tertulis = 70, SP1 = 40, SP2/SP3 = 0."
             }
           }
         ]
@@ -6686,55 +6698,67 @@ export const MAJU_WORKBOOK: MajuWorkbookSheet[] = [
         "name": "Andal",
         "weightPercent": 10,
         "groupCode": "A",
-        "focus": "Kehadiran, ketepatan waktu, dan laporan harian",
+        "focus": "Kehadiran, ketepatan waktu, laporan harian, dan pelanggaran. Otomatis dari absensi dan Lapor WhatsApp.",
         "sortOrder": 2,
         "indicators": [
           {
             "name": "Kehadiran",
-            "description": "Rekap absensi Talenta",
-            "weightPercent": 34,
-            "metricType": "ratio",
+            "description": "Persen hari hadir dari hari kerja. 100% hadir = skor 100.",
+            "weightPercent": 25,
+            "metricType": "attendance",
             "sortOrder": 1,
             "config": {
               "code": "A1",
               "unit": "%",
-              "dataSource": "manual",
+              "dataSource": "attendance",
+              "disciplinePart": "attendance",
               "jabatanName": "IT Support",
-              "rule": "ratio",
-              "direction": "higher",
-              "defaultTarget": 98
+              "notes": "Skor = (hari hadir ÷ hari kerja) × 100. Hari libur tidak dihitung."
             }
           },
           {
             "name": "Masuk tepat waktu",
-            "description": "Rekap jam masuk Talenta",
-            "weightPercent": 33,
-            "metricType": "ratio",
+            "description": "Jumlah keterlambatan. Target 0 kali.",
+            "weightPercent": 25,
+            "metricType": "attendance",
             "sortOrder": 2,
             "config": {
               "code": "A2",
               "unit": "%",
-              "dataSource": "manual",
+              "dataSource": "attendance",
+              "disciplinePart": "lateness",
               "jabatanName": "IT Support",
-              "rule": "ratio",
-              "direction": "higher",
-              "defaultTarget": 95
+              "notes": "Skala per kali, target 0. 0 kali = 100, 1 = 90, 2 = 80, 3 = 65, 4 = 50, 5 = 30, 6 kali atau lebih = 0."
             }
           },
           {
             "name": "Laporan kerja harian terkirim",
-            "description": "Tab Lapor WhatsApp",
-            "weightPercent": 33,
-            "metricType": "ratio",
+            "description": "Kelengkapan Lapor WhatsApp. Satu laporan per tanggal pada periode 21–20, kecuali hari libur. Target 100%.",
+            "weightPercent": 25,
+            "metricType": "attendance",
             "sortOrder": 3,
             "config": {
               "code": "A3",
               "unit": "%",
-              "dataSource": "manual",
+              "dataSource": "wa_report",
+              "disciplinePart": "daily_report",
               "jabatanName": "IT Support",
-              "rule": "ratio",
-              "direction": "higher",
-              "defaultTarget": 95
+              "notes": "Dari Lapor WhatsApp. Wajib ada laporan pada setiap tanggal periode 21–20, kecuali hari libur di absensi. Tanggal setelah hari ini belum dihitung. Target 100%. 100% = 100, 95–<100% = 90, 90–<95% = 75, 80–<90% = 50, di bawah 80% = 0."
+            }
+          },
+          {
+            "name": "Pelanggaran Aturan",
+            "description": "Tingkat pelanggaran. Target tidak ada.",
+            "weightPercent": 25,
+            "metricType": "attendance",
+            "sortOrder": 4,
+            "config": {
+              "code": "A4",
+              "unit": "%",
+              "dataSource": "attendance",
+              "disciplinePart": "violation",
+              "jabatanName": "IT Support",
+              "notes": "Diisi di Master Absensi per periode. Target tidak ada. tidak ada = 100, teguran tertulis = 70, SP1 = 40, SP2/SP3 = 0."
             }
           }
         ]

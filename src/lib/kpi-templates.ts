@@ -37,12 +37,6 @@ export const DEPT_KPI_TEMPLATES: Record<string, KpiTemplateItem[]> = {
         "Backup, Security, Audit, SOP, Hak Akses, Disaster Recovery, Asset IT",
       sortOrder: 4,
     },
-    {
-      name: "Kedisiplinan & Kehadiran",
-      weightPercent: 5,
-      focus: DISCIPLINE_FOCUS,
-      sortOrder: 5,
-    },
   ],
   FIN: [
     {

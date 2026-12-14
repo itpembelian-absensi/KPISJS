@@ -10,10 +10,7 @@ import { getDb, getMeta, setMeta } from "./db";
 import {
   computeDisciplineBreakdown,
   dailyReportCoverage,
-  DISCIPLINE_FOCUS,
-  DISCIPLINE_INDICATOR_TEMPLATES,
   disciplineComponentScore,
-  disciplineIndicatorConfig,
   disciplinePartNotes,
   parseViolationLevel,
   resolveDisciplinePart,
@@ -36,7 +33,6 @@ import { upsertKpiAssessment } from "./kpi-ops";
 import {
   ensureDepartmentKpiTemplates,
   ensureStaffFromAttendanceImport,
-  listDepartments,
   listStaff,
 } from "./store";
 import type {
@@ -131,35 +127,9 @@ function periodFromDate(isoDate: string): string {
   return disciplinePeriodFromDate(isoDate);
 }
 
-/** Pastikan setiap dept punya fungsi KPI Kedisiplinan (bobot 0 agar tidak ganggu total 100%) */
+/** Fungsi kedisiplinan lama tidak dibuat lagi. Skornya dipasang pada Andal. */
 export function ensureDisciplineKpiFunctions() {
   ensureDepartmentKpiTemplates();
-  const db = getDb();
-  const depts = db
-    .prepare("SELECT id FROM departments WHERE active = 1")
-    .all() as Array<{ id: string }>;
-  const insert = db.prepare(
-    `INSERT INTO kpi_functions (id, department_id, name, weight_percent, group_code, focus, sort_order, active)
-     VALUES (?, ?, ?, 0, 'A', ?, 99, 1)`,
-  );
-  const tx = db.transaction(() => {
-    for (const dept of depts) {
-      const exists = db
-        .prepare(
-          `SELECT id FROM kpi_functions
-           WHERE department_id = ? AND lower(name) = lower(?)`,
-        )
-        .get(dept.id, DISCIPLINE_FN_NAME) as { id: string } | undefined;
-      if (exists) continue;
-      insert.run(
-        randomUUID(),
-        dept.id,
-        DISCIPLINE_FN_NAME,
-        DISCIPLINE_FOCUS,
-      );
-    }
-  });
-  tx();
 }
 
 function getDisciplineFunctionId(departmentId: string): string | null {
@@ -470,11 +440,16 @@ function disciplineIndicatorsForStaff(staffId: string): DisciplineIndicatorRow[]
        INNER JOIN staff s ON s.department_id = i.department_id
        INNER JOIN kpi_functions f ON f.id = i.kpi_function_id
        WHERE s.id = ?
-         AND lower(f.name) = lower(?)
+         AND f.active = 1
          AND i.active = 1
-         AND i.metric_type = 'attendance'`,
+         AND i.metric_type = 'attendance'
+         AND json_extract(i.config_json, '$.disciplinePart') IS NOT NULL
+         AND (
+           i.jabatan_id IS NULL OR trim(i.jabatan_id) = ''
+           OR i.jabatan_id = s.jabatan_id
+         )`,
     )
-    .all(staffId, DISCIPLINE_FN_NAME) as DisciplineIndicatorRow[];
+    .all(staffId) as DisciplineIndicatorRow[];
 }
 
 function readIndicatorConfig(raw: string): { disciplinePart?: string | null } {
@@ -753,128 +728,9 @@ export function rebuildAllDisciplineSummaries(
 const DISCIPLINE_PERIOD_META = "discipline_period_mode";
 const DISCIPLINE_PARTS_META = "discipline_score_parts";
 
-function readStoredPart(raw: string): string | null {
-  return readIndicatorConfig(raw).disciplinePart ?? null;
-}
-
-/** Pastikan setiap fungsi kedisiplinan punya 4 indikator @ 25%. */
+/** Skor kedisiplinan sekarang hidup di fungsi Andal. Fungsi lama tidak dihidupkan lagi. */
 export function ensureDisciplineScoreIndicators() {
   ensureDisciplineKpiFunctions();
-  const db = getDb();
-  const depts = listDepartments(true);
-  const now = new Date().toISOString();
-  const legacyFocus = new Set([
-    "",
-    "absensi, keterlambatan, kepatuhan jam kerja",
-    "absensi, keterlambatan, lembur, dan kepatuhan jam kerja (dari impor excel)",
-    "tepat waktu, tidak alpha, tidak pulang cepat / absensi",
-    "kehadiran, keterlambatan (toleransi 2 kali), laporan kerja harian (97%), pelanggaran aturan (sp = 0). empat komponen sama rata.",
-  ]);
-
-  const tx = db.transaction(() => {
-    for (const dept of depts) {
-      const fn = db
-        .prepare(
-          `SELECT id, focus FROM kpi_functions
-           WHERE department_id = ? AND lower(name) = lower(?)
-           LIMIT 1`,
-        )
-        .get(dept.id, DISCIPLINE_FN_NAME) as
-        | { id: string; focus: string }
-        | undefined;
-      if (!fn) continue;
-
-      const focus = (fn.focus || "").trim();
-      if (legacyFocus.has(focus.toLowerCase())) {
-        db.prepare(
-          "UPDATE kpi_functions SET active = 1, focus = ? WHERE id = ?",
-        ).run(DISCIPLINE_FOCUS, fn.id);
-      } else {
-        db.prepare("UPDATE kpi_functions SET active = 1 WHERE id = ?").run(fn.id);
-      }
-
-      const existing = db
-        .prepare(
-          `SELECT id, name, config_json, metric_type
-           FROM kpi_score_indicators
-           WHERE kpi_function_id = ?`,
-        )
-        .all(fn.id) as Array<{
-        id: string;
-        name: string;
-        config_json: string;
-        metric_type: string;
-      }>;
-
-      const used = new Set<string>();
-      for (const tpl of DISCIPLINE_INDICATOR_TEMPLATES) {
-        const match = existing.find((row) => {
-          if (readStoredPart(row.config_json) === tpl.part) return true;
-          return row.name.trim().toLowerCase() === tpl.name.toLowerCase();
-        });
-        const configJson = JSON.stringify(disciplineIndicatorConfig(tpl.part));
-        if (match) {
-          used.add(match.id);
-          db.prepare(
-            `UPDATE kpi_score_indicators SET
-              name = ?, description = ?, weight_percent = ?, metric_type = 'attendance',
-              config_json = ?, sort_order = ?, active = 1, updated_at = ?
-             WHERE id = ?`,
-          ).run(
-            tpl.name,
-            tpl.description,
-            tpl.weightPercent,
-            configJson,
-            tpl.sortOrder,
-            now,
-            match.id,
-          );
-          continue;
-        }
-        const id = randomUUID();
-        used.add(id);
-        db.prepare(
-          `INSERT INTO kpi_score_indicators (
-            id, department_id, kpi_function_id, name, description,
-            weight_percent, metric_type, config_json, sort_order, active,
-            created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, 'attendance', ?, ?, 1, ?, ?)`,
-        ).run(
-          id,
-          dept.id,
-          fn.id,
-          tpl.name,
-          tpl.description,
-          tpl.weightPercent,
-          configJson,
-          tpl.sortOrder,
-          now,
-          now,
-        );
-      }
-
-      const deactivate = db.prepare(
-        `UPDATE kpi_score_indicators
-         SET active = 0, weight_percent = 0, updated_at = ?
-         WHERE id = ?`,
-      );
-      const dropActuals = db.prepare(
-        "DELETE FROM kpi_indicator_actuals WHERE indicator_id = ?",
-      );
-      for (const row of existing) {
-        if (used.has(row.id)) continue;
-        const part = readStoredPart(row.config_json);
-        const legacy =
-          !part &&
-          (row.metric_type === "attendance" ||
-            /skor absensi periode/i.test(row.name));
-        if (!legacy) continue;
-        deactivate.run(now, row.id);
-        dropActuals.run(row.id);
-      }
-    }
-  });
-  tx();
   ensureDisciplinePartsFormula();
 }
 

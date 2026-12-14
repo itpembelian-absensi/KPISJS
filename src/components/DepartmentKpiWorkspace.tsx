@@ -410,6 +410,9 @@ export function DepartmentKpiWorkspace({
   const [editingActivity, setEditingActivity] = useState<KpiActivity | null>(
     null,
   );
+  const [scoreIndicatorId, setScoreIndicatorId] = useState("");
+  const [scoreRuleOpen, setScoreRuleOpen] = useState(false);
+  const [scoreRuleQuery, setScoreRuleQuery] = useState("");
   const [editingProject, setEditingProject] = useState<KpiProject | null>(null);
   const [viewingProject, setViewingProject] = useState<KpiProject | null>(null);
   const [pendingPhotos, setPendingPhotos] = useState<File[]>([]);
@@ -428,6 +431,12 @@ export function DepartmentKpiWorkspace({
     setAssessDeptId(deptId);
     setAssessStaffId("");
   }, [deptId]);
+
+  useEffect(() => {
+    setScoreIndicatorId(editingActivity?.scoreIndicatorId ?? "");
+    setScoreRuleOpen(false);
+    setScoreRuleQuery("");
+  }, [deptId, editingActivity]);
 
   const functions = useMemo(
     () =>
@@ -685,6 +694,23 @@ export function DepartmentKpiWorkspace({
     [indicatorActuals, deptId],
   );
   const hasScoreRules = deptIndicators.length > 0;
+
+  function scoreRuleLabel(id: string) {
+    const indicator = deptIndicators.find((item) => item.id === id);
+    if (!indicator) return "Aturan skor";
+    const fn = functions.find((item) => item.id === indicator.kpiFunctionId);
+    const code = indicator.config.code ? `${indicator.config.code} · ` : "";
+    return `${fn?.name ?? "Fungsi"} — ${code}${indicator.name}`;
+  }
+
+  const scoreRuleChoices = deptIndicators.filter((indicator) => {
+    const query = scoreRuleQuery.trim().toLowerCase();
+    if (!query) return true;
+    const fn = functions.find((item) => item.id === indicator.kpiFunctionId);
+    return `${indicator.name} ${indicator.config.code ?? ""} ${fn?.name ?? ""}`
+      .toLowerCase()
+      .includes(query);
+  });
 
   /** Skor: indikator → penilaian manual → absensi / kegiatan */
   const autoScores = useMemo(() => {
@@ -1789,6 +1815,7 @@ export function DepartmentKpiWorkspace({
         departmentId: deptId,
         projectId: fd.get("projectId") || null,
         kpiFunctionId: fd.get("kpiFunctionId") || null,
+        scoreIndicatorId: scoreIndicatorId || null,
         description: fd.get("description"),
         status: fd.get("status"),
         frequency: activityFreq,
@@ -1826,6 +1853,7 @@ export function DepartmentKpiWorkspace({
       goActivityFreq(savedFreq);
     }
     clearPendingUploads();
+    setScoreIndicatorId("");
     (e.target as HTMLFormElement).reset();
     setSaving(false);
     router.refresh();
@@ -2636,6 +2664,37 @@ export function DepartmentKpiWorkspace({
                 placeholder="Judul kegiatan"
                 className="w-full rounded-xl border border-line bg-bg-elevated px-3 py-2"
               />
+              <div className="space-y-1">
+                <input type="hidden" name="scoreIndicatorId" value={scoreIndicatorId} />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setScoreRuleQuery("");
+                    setScoreRuleOpen(true);
+                  }}
+                  className="flex w-full items-center justify-between gap-3 rounded-xl border border-line bg-bg-elevated px-3 py-2 text-left text-sm hover:border-brand"
+                >
+                  <span className={scoreIndicatorId ? "text-ink" : "text-ink-muted"}>
+                    {scoreIndicatorId
+                      ? scoreRuleLabel(scoreIndicatorId)
+                      : "Aturan skor KPI (opsional)"}
+                  </span>
+                  <span className="shrink-0 text-xs font-medium text-brand">Pilih</span>
+                </button>
+                <p className="text-[11px] text-ink-muted">
+                  Pilih aturan departemen ini. Kegiatan selesai dihitung 100%,
+                  berjalan 50%, lalu masuk skor aturan itu.
+                </p>
+                {scoreIndicatorId ? (
+                  <button
+                    type="button"
+                    onClick={() => setScoreIndicatorId("")}
+                    className="text-xs text-danger hover:underline"
+                  >
+                    Hapus pilihan aturan
+                  </button>
+                ) : null}
+              </div>
               {hasActivityField(currentDept, "kpiFunction") ? (
                 <>
                   <select
@@ -2651,8 +2710,9 @@ export function DepartmentKpiWorkspace({
                     ))}
                   </select>
                   <p className="text-[11px] text-ink-muted">
-                    Tautkan fungsi agar masuk skor. Untuk indikator otomatis
-                    (Backup, Patch), tulis kata itu di judul kegiatan.
+                    Fungsi ikut terisi dari aturan skor yang dipilih. Backup dan
+                    Patch tetap bisa dikenali dari judul bila aturannya otomatis
+                    dari kegiatan.
                   </p>
                 </>
               ) : null}
@@ -2839,6 +2899,7 @@ export function DepartmentKpiWorkspace({
                     type="button"
                     onClick={() => {
                       setEditingActivity(null);
+                      setScoreIndicatorId("");
                       clearPendingUploads();
                     }}
                     className="rounded-xl border border-line px-4 py-2 text-sm"
@@ -2920,7 +2981,11 @@ export function DepartmentKpiWorkspace({
                           <p className="mt-1 text-xs text-ink-muted">
                             {ACTIVITY_STATUS[a.status]} ·{" "}
                             {ACTIVITY_FREQUENCY[a.frequency || "daily"]} ·{" "}
-                            {fnName(a.kpiFunctionId)} ·{" "}
+                            {fnName(a.kpiFunctionId)}
+                            {a.scoreIndicatorId
+                              ? ` · ${scoreRuleLabel(a.scoreIndicatorId)}`
+                              : ""}{" "}
+                            ·{" "}
                             {staffName(a.assigneeStaffId)}
                             {a.activityDate
                               ? ` · ${new Date(a.activityDate).toLocaleDateString("id-ID")}`
@@ -4023,6 +4088,68 @@ export function DepartmentKpiWorkspace({
           </div>
         ) : null}
       </div>
+      {scoreRuleOpen ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <button
+            type="button"
+            className="absolute inset-0 bg-black/40"
+            aria-label="Tutup"
+            onClick={() => setScoreRuleOpen(false)}
+          />
+          <div className="relative flex max-h-[80vh] w-full max-w-lg flex-col rounded-2xl border border-line bg-surface shadow-xl">
+            <div className="border-b border-line px-4 py-3">
+              <h3 className="font-semibold">Pilih aturan skor KPI</h3>
+              <p className="mt-1 text-xs text-ink-muted">
+                Hanya aturan departemen yang sedang dipilih.
+              </p>
+              <input
+                autoFocus
+                value={scoreRuleQuery}
+                onChange={(event) => setScoreRuleQuery(event.target.value)}
+                placeholder="Cari nama aturan atau fungsi..."
+                className="mt-3 w-full rounded-xl border border-line bg-bg-elevated px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-2">
+              {scoreRuleChoices.length === 0 ? (
+                <p className="px-3 py-8 text-center text-sm text-ink-muted">
+                  Tidak ada aturan skor untuk departemen ini.
+                </p>
+              ) : (
+                scoreRuleChoices.map((indicator) => {
+                  const fn = functions.find(
+                    (item) => item.id === indicator.kpiFunctionId,
+                  );
+                  const selected = indicator.id === scoreIndicatorId;
+                  return (
+                    <button
+                      key={indicator.id}
+                      type="button"
+                      onClick={() => {
+                        setScoreIndicatorId(indicator.id);
+                        setScoreRuleOpen(false);
+                      }}
+                      className={`mb-1 w-full rounded-xl px-3 py-2 text-left hover:bg-brand-soft ${
+                        selected ? "bg-brand-soft" : ""
+                      }`}
+                    >
+                      <p className="text-sm font-medium">
+                        {indicator.config.code
+                          ? `${indicator.config.code} · `
+                          : ""}
+                        {indicator.name}
+                      </p>
+                      <p className="text-xs text-ink-muted">
+                        {fn?.name ?? "Fungsi"} · bobot {indicator.weightPercent}%
+                      </p>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -1,3 +1,8 @@
+import {
+  DISCIPLINE_INDICATOR_TEMPLATES,
+  disciplineIndicatorConfig,
+  type DisciplinePart,
+} from "./discipline-score";
 import type { ScoreFunctionTemplate } from "./kpi-score-templates";
 
 function ratio(
@@ -32,6 +37,45 @@ function ratio(
       notes: input.notes,
     },
   };
+}
+
+const IT_ANDAL_ROWS: Array<{
+  code: string;
+  name: string;
+  part: DisciplinePart;
+  sortOrder: number;
+}> = [
+  { code: "A1", name: "Kehadiran", part: "attendance", sortOrder: 1 },
+  { code: "A2", name: "Masuk tepat waktu", part: "lateness", sortOrder: 2 },
+  {
+    code: "A3",
+    name: "Laporan kerja harian terkirim",
+    part: "daily_report",
+    sortOrder: 3,
+  },
+  { code: "A4", name: "Pelanggaran Aturan", part: "violation", sortOrder: 4 },
+];
+
+/** Empat komponen kedisiplinan, dihitung otomatis, masuk grup Andal. */
+export function itAndalScoreIndicators(jabatanName: string) {
+  return IT_ANDAL_ROWS.map((row) => {
+    const tpl = DISCIPLINE_INDICATOR_TEMPLATES.find(
+      (item) => item.part === row.part,
+    );
+    return {
+      name: row.name,
+      description: tpl?.description ?? "",
+      weightPercent: 25,
+      metricType: "attendance" as const,
+      sortOrder: row.sortOrder,
+      config: {
+        ...disciplineIndicatorConfig(row.part),
+        code: row.code,
+        unit: "%",
+        jabatanName,
+      },
+    };
+  });
 }
 
 /** 12 indikator IT Support. Skor = realisasi ÷ target angka × 100, maks 100. */
@@ -81,37 +125,10 @@ export const IT_SUPPORT_SCORE_TEMPLATE: ScoreFunctionTemplate[] = [
     name: "Andal",
     weightPercent: 10,
     groupCode: "A",
-    focus: "Kehadiran, ketepatan waktu, dan laporan harian",
+    focus:
+      "Kehadiran, ketepatan waktu, laporan harian, dan pelanggaran. Otomatis dari absensi dan Lapor WhatsApp.",
     sortOrder: 2,
-    indicators: [
-      ratio("IT Support", {
-        code: "A1",
-        name: "Kehadiran",
-        description: "Target 98% hari kerja. Bukti: rekap absensi Talenta.",
-        weightPercent: 34,
-        sortOrder: 1,
-        unit: "%",
-        defaultTarget: 98,
-      }),
-      ratio("IT Support", {
-        code: "A2",
-        name: "Masuk tepat waktu",
-        description: "Target 95% hari masuk. Bukti: rekap jam masuk Talenta.",
-        weightPercent: 33,
-        sortOrder: 2,
-        unit: "%",
-        defaultTarget: 95,
-      }),
-      ratio("IT Support", {
-        code: "A3",
-        name: "Laporan kerja harian terkirim",
-        description: "Target 95% hari kerja. Bukti: tab Lapor WhatsApp.",
-        weightPercent: 33,
-        sortOrder: 3,
-        unit: "%",
-        defaultTarget: 95,
-      }),
-    ],
+    indicators: itAndalScoreIndicators("IT Support"),
   },
   {
     name: "Jalin Kerja Sama",
@@ -232,37 +249,10 @@ export const IT_MANAGER_SCORE_TEMPLATE: ScoreFunctionTemplate[] = [
     name: "Andal",
     weightPercent: 10,
     groupCode: "A",
-    focus: "Kehadiran, ketepatan waktu, dan laporan harian",
+    focus:
+      "Kehadiran, ketepatan waktu, laporan harian, dan pelanggaran. Otomatis dari absensi dan Lapor WhatsApp.",
     sortOrder: 2,
-    indicators: [
-      ratio("IT Manager", {
-        code: "A1",
-        name: "Kehadiran",
-        description: "Target 98% hari kerja. Bukti: rekap absensi Talenta.",
-        weightPercent: 34,
-        sortOrder: 1,
-        unit: "%",
-        defaultTarget: 98,
-      }),
-      ratio("IT Manager", {
-        code: "A2",
-        name: "Masuk tepat waktu",
-        description: "Target 95% hari masuk. Bukti: rekap jam masuk Talenta.",
-        weightPercent: 33,
-        sortOrder: 2,
-        unit: "%",
-        defaultTarget: 95,
-      }),
-      ratio("IT Manager", {
-        code: "A3",
-        name: "Laporan kerja harian terkirim",
-        description: "Target 95% hari kerja. Bukti: tab Lapor WhatsApp.",
-        weightPercent: 33,
-        sortOrder: 3,
-        unit: "%",
-        defaultTarget: 95,
-      }),
-    ],
+    indicators: itAndalScoreIndicators("IT Manager"),
   },
   {
     name: "Jalin Kerja Sama",

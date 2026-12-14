@@ -85,6 +85,10 @@ export function activityMatchesIndicator(
   activity: KpiActivity,
   indicator: KpiScoreIndicator,
 ): boolean {
+  if (activity.scoreIndicatorId) {
+    return activity.scoreIndicatorId === indicator.id;
+  }
+  if (!isActivitySourcedIndicator(indicator)) return false;
   if (activity.kpiFunctionId !== indicator.kpiFunctionId) return false;
   const terms = indicatorSearchTerms(indicator);
   if (terms.length === 0) return true;
@@ -150,15 +154,42 @@ export function computeActivityScoreMetrics(
  * Matching: fungsi KPI yang sama + kata kunci judul (backup/cadangan, patch, …).
  * Jika nama indikator tidak punya kata kunci, semua kegiatan fungsi itu dipakai.
  */
+/** Ubah persen selesai kegiatan menjadi angka capaian sesuai satuan indikator. */
+function achievementToIndicatorActual(
+  indicator: KpiScoreIndicator,
+  percent: number,
+): number {
+  const pct = Math.max(0, Math.min(100, percent));
+  if (indicator.metricType === "ratio" && indicator.config.rule === "kejadian") {
+    if (pct >= 100) return 0;
+    if (pct >= 70) return 1;
+    if (pct >= 40) return 2;
+    return 3;
+  }
+  if (indicator.metricType === "ratio") {
+    const target = indicator.config.defaultTarget;
+    if (target != null && target > 0) {
+      return Math.round((pct / 100) * target * 1000) / 1000;
+    }
+  }
+  return Math.round(pct * 10) / 10;
+}
+
 export function activityActualValueForIndicator(
   indicator: KpiScoreIndicator,
   activities: KpiActivity[],
 ): number | null {
-  if (!isActivitySourcedIndicator(indicator)) return null;
   const matched = activities.filter((a) =>
     activityMatchesIndicator(a, indicator),
   );
-  return computeActivityScoreMetrics(matched).achievementPercent;
+  const explicit = matched.some((activity) => activity.scoreIndicatorId === indicator.id);
+  if (!explicit && !isActivitySourcedIndicator(indicator)) return null;
+  const metrics = computeActivityScoreMetrics(matched);
+  if (metrics.achievementPercent == null) return null;
+  if (explicit) {
+    return achievementToIndicatorActual(indicator, metrics.achievementPercent);
+  }
+  return metrics.achievementPercent;
 }
 
 export function activityPeriodLabels(activities: KpiActivity[]): string[] {
@@ -181,16 +212,18 @@ export function activityMetricItemsForIndicators(
     notes: string;
   }> = [];
   for (const ind of indicators) {
-    if (!isActivitySourcedIndicator(ind)) continue;
-    const matched = activities.filter((a) =>
-      activityMatchesIndicator(a, ind),
-    );
+    const matched = activities.filter((a) => activityMatchesIndicator(a, ind));
+    const explicit = matched.some((activity) => activity.scoreIndicatorId === ind.id);
+    if (!explicit && !isActivitySourcedIndicator(ind)) continue;
+    const value = activityActualValueForIndicator(ind, activities);
+    if (value == null) continue;
     const metrics = computeActivityScoreMetrics(matched);
-    if (metrics.achievementPercent == null) continue;
     items.push({
       indicatorId: ind.id,
-      actualValue: metrics.achievementPercent,
-      notes: `Auto dari kegiatan · ${metrics.done}/${metrics.total} selesai · ${metrics.inProgress} berjalan`,
+      actualValue: value,
+      notes: explicit
+        ? `Auto dari kegiatan tertaut · ${metrics.done}/${metrics.total} selesai · ${metrics.inProgress} berjalan`
+        : `Auto dari kegiatan · ${metrics.done}/${metrics.total} selesai · ${metrics.inProgress} berjalan`,
     });
   }
   return items;

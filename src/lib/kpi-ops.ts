@@ -51,6 +51,7 @@ type ActivityRow = {
   department_id: string;
   project_id: string | null;
   kpi_function_id: string | null;
+  score_indicator_id?: string | null;
   title: string;
   description: string;
   status: string;
@@ -148,6 +149,7 @@ function mapActivity(row: ActivityRow): KpiActivity {
     departmentId: row.department_id,
     projectId: row.project_id,
     kpiFunctionId: row.kpi_function_id,
+    scoreIndicatorId: row.score_indicator_id || null,
     title: row.title,
     description: row.description,
     status: row.status as KpiActivityStatus,
@@ -377,7 +379,8 @@ export function upsertKpiActivity(
     getDb()
       .prepare(
         `UPDATE kpi_activities SET
-          department_id = ?, project_id = ?, kpi_function_id = ?, title = ?,
+          department_id = ?, project_id = ?, kpi_function_id = ?,
+          score_indicator_id = ?, title = ?,
           description = ?, status = ?, frequency = ?, assignee_staff_id = ?,
           activity_date = ?, detail_json = ?, updated_at = ?
          WHERE id = ?`,
@@ -386,6 +389,7 @@ export function upsertKpiActivity(
         input.departmentId,
         input.projectId ?? null,
         input.kpiFunctionId ?? null,
+        input.scoreIndicatorId ?? null,
         title,
         input.description ?? existing.description,
         input.status ?? existing.status,
@@ -412,6 +416,7 @@ export function upsertKpiActivity(
     departmentId: input.departmentId,
     projectId: input.projectId ?? null,
     kpiFunctionId: input.kpiFunctionId ?? null,
+    scoreIndicatorId: input.scoreIndicatorId ?? null,
     title,
     description: input.description ?? "",
     status: input.status ?? "in_progress",
@@ -428,16 +433,18 @@ export function upsertKpiActivity(
   getDb()
     .prepare(
       `INSERT INTO kpi_activities (
-        id, department_id, project_id, kpi_function_id, title, description,
+        id, department_id, project_id, kpi_function_id, score_indicator_id,
+        title, description,
         status, frequency, assignee_staff_id, activity_date, photo_urls_json,
         document_urls_json, detail_json, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       activity.id,
       activity.departmentId,
       activity.projectId,
       activity.kpiFunctionId,
+      activity.scoreIndicatorId,
       activity.title,
       activity.description,
       activity.status,

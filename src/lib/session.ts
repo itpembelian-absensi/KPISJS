@@ -9,10 +9,26 @@ import {
   homePathForRole,
   SESSION_COOKIE,
 } from "./auth";
+import { ensureDepartmentScoreRules } from "./kpi-score-ops";
 import { getUserBySessionToken } from "./store";
 import type { SessionUser, UserRole } from "./types";
 
+let scoreRulesApplied = false;
+
+/** Sekali tiap proses, termasuk health check /login saat deploy. */
+function applyDepartmentScoreRules() {
+  if (scoreRulesApplied) return;
+  scoreRulesApplied = true;
+  try {
+    ensureDepartmentScoreRules();
+  } catch (error) {
+    scoreRulesApplied = false;
+    throw error;
+  }
+}
+
 export const getSessionUser = cache(async (): Promise<SessionUser | null> => {
+  applyDepartmentScoreRules();
   const jar = await cookies();
   const token = jar.get(SESSION_COOKIE)?.value;
   return getUserBySessionToken(token);

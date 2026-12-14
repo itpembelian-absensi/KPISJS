@@ -112,7 +112,13 @@ export default async function DepartmentKpiPage() {
           disciplineSummaries={
             staffLimited ? [] : listAttendanceSummaries()
           }
-          scoreIndicators={staffLimited ? [] : listKpiScoreIndicators()}
+          scoreIndicators={
+            staffLimited
+              ? listKpiScoreIndicators().filter(
+                  (indicator) => indicator.departmentId === deptId,
+                )
+              : listKpiScoreIndicators()
+          }
           indicatorActuals={staffLimited ? [] : listKpiIndicatorActuals()}
           tickets={staffLimited ? [] : listTickets()}
           agents={staffLimited ? [] : listAgents()}
