@@ -41,6 +41,10 @@ export async function POST(req: NextRequest) {
   const result = deleteDisciplineData({
     scope,
     staffId: body.staffId ? String(body.staffId) : undefined,
+    departmentId:
+      scope === "all" && body.departmentId
+        ? String(body.departmentId)
+        : undefined,
     unit,
     anchor,
     assessedByName: user.name,

@@ -578,6 +578,7 @@ function syncAttendanceIndicatorActuals(
 export function deleteDisciplineData(input: {
   scope: "staff" | "all";
   staffId?: string;
+  departmentId?: string;
   unit: DisciplineDeleteUnit;
   anchor: string;
   assessedByName?: string;
@@ -602,18 +603,40 @@ export function deleteDisciplineData(input: {
     return { error: "Cakupan hapus tidak dikenal." };
   }
 
+  const departmentId = input.departmentId?.trim() || "";
+  let departmentStaffIds: string[] | null = null;
+  if (input.scope === "all" && departmentId) {
+    departmentStaffIds = listStaff()
+      .filter((member) => member.departmentId === departmentId)
+      .map((member) => member.id);
+    if (departmentStaffIds.length === 0) {
+      return { error: "Tidak ada staf di departemen ini." };
+    }
+  }
+
+  const staffLimit = (): { sql: string; params: string[] } => {
+    if (input.scope === "staff") {
+      return { sql: " AND staff_id = ?", params: [staffIdFilter] };
+    }
+    if (departmentStaffIds) {
+      const marks = departmentStaffIds.map(() => "?").join(", ");
+      return {
+        sql: ` AND staff_id IN (${marks})`,
+        params: departmentStaffIds,
+      };
+    }
+    return { sql: "", params: [] };
+  };
+
   const targetPeriods =
     input.unit === "period"
       ? [input.anchor.trim()]
       : disciplinePeriodsOverlapping(range.from, range.to);
 
-  const params: string[] = [range.from, range.to];
-  let selectSql = `SELECT staff_id, work_date FROM attendance_records
-     WHERE work_date >= ? AND work_date <= ?`;
-  if (input.scope === "staff") {
-    selectSql += " AND staff_id = ?";
-    params.push(staffIdFilter);
-  }
+  const recordLimit = staffLimit();
+  const params: string[] = [range.from, range.to, ...recordLimit.params];
+  const selectSql = `SELECT staff_id, work_date FROM attendance_records
+     WHERE work_date >= ? AND work_date <= ?${recordLimit.sql}`;
   const hits = db.prepare(selectSql).all(...params) as Array<{
     staff_id: string;
     work_date: string;
@@ -632,13 +655,10 @@ export function deleteDisciplineData(input: {
   // Ringkasan tanpa baris absensi (staf sudah dihapus) tidak ketemu lewat attendance_records.
   if (targetPeriods.length) {
     const placeholders = targetPeriods.map(() => "?").join(", ");
-    const sumParams: string[] = [...targetPeriods];
-    let sumSql = `SELECT staff_id, period_label FROM attendance_period_summaries
-      WHERE period_label IN (${placeholders})`;
-    if (input.scope === "staff") {
-      sumSql += " AND staff_id = ?";
-      sumParams.push(staffIdFilter);
-    }
+    const summaryLimit = staffLimit();
+    const sumParams: string[] = [...targetPeriods, ...summaryLimit.params];
+    const sumSql = `SELECT staff_id, period_label FROM attendance_period_summaries
+      WHERE period_label IN (${placeholders})${summaryLimit.sql}`;
     const summaryRows = db.prepare(sumSql).all(...sumParams) as Array<{
       staff_id: string;
       period_label: string;
@@ -680,12 +700,9 @@ export function deleteDisciplineData(input: {
   let deletedSummaries = 0;
   const tx = db.transaction(() => {
     if (hits.length > 0) {
-      const delParams: string[] = [range.from, range.to];
-      let delSql = `DELETE FROM attendance_records WHERE work_date >= ? AND work_date <= ?`;
-      if (input.scope === "staff") {
-        delSql += " AND staff_id = ?";
-        delParams.push(staffIdFilter);
-      }
+      const deleteLimit = staffLimit();
+      const delParams: string[] = [range.from, range.to, ...deleteLimit.params];
+      const delSql = `DELETE FROM attendance_records WHERE work_date >= ? AND work_date <= ?${deleteLimit.sql}`;
       db.prepare(delSql).run(...delParams);
     }
 

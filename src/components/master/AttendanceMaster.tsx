@@ -1,10 +1,10 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   formatDisciplinePeriodLabel,
-  resolveDisciplineDeleteRange,
   type DisciplineDeleteUnit,
 } from "@/lib/discipline-period";
 import {
@@ -18,6 +18,15 @@ import type {
 } from "@/lib/types";
 
 type SummaryRow = AttendancePeriodSummary & { staff: StaffMember | null };
+
+type SortKey =
+  | "name"
+  | "period"
+  | "present"
+  | "absent"
+  | "late"
+  | "overtime"
+  | "score";
 
 export function AttendanceMaster({
   departments,
@@ -34,7 +43,10 @@ export function AttendanceMaster({
   const [summaries, setSummaries] = useState(initialSummaries);
   const [periodList, setPeriodList] = useState(periods);
   const [deptFilter, setDeptFilter] = useState("all");
+  const [staffFilter, setStaffFilter] = useState("all");
   const [periodFilter, setPeriodFilter] = useState(periods[0] ?? "all");
+  const [sortKey, setSortKey] = useState<SortKey>("name");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [importing, setImporting] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [savingViolationId, setSavingViolationId] = useState<string | null>(
@@ -42,52 +54,78 @@ export function AttendanceMaster({
   );
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [deleteScope, setDeleteScope] = useState<"staff" | "all">("staff");
-  const [deleteStaffId, setDeleteStaffId] = useState("");
-  const [deleteUnit, setDeleteUnit] = useState<DisciplineDeleteUnit>("day");
-  const [deleteDate, setDeleteDate] = useState("");
-  const [deleteMonth, setDeleteMonth] = useState("");
-  const [deletePeriod, setDeletePeriod] = useState(periods[0] ?? "");
+
+  const staffOptions = useMemo(() => {
+    const visibleIds = new Set(summaries.map((row) => row.staffId));
+    return staff
+      .filter(
+        (member) =>
+          (member.active || visibleIds.has(member.id)) &&
+          (deptFilter === "all" || member.departmentId === deptFilter),
+      )
+      .sort((a, b) => a.name.localeCompare(b.name, "id"));
+  }, [staff, summaries, deptFilter]);
 
   const filtered = useMemo(() => {
-    return summaries.filter((s) => {
-      if (deptFilter !== "all" && s.staff?.departmentId !== deptFilter) {
+    const rows = summaries.filter((row) => {
+      if (deptFilter !== "all" && row.staff?.departmentId !== deptFilter) {
         return false;
       }
-      if (periodFilter !== "all" && s.periodLabel !== periodFilter) {
+      if (staffFilter !== "all" && row.staffId !== staffFilter) {
+        return false;
+      }
+      if (periodFilter !== "all" && row.periodLabel !== periodFilter) {
         return false;
       }
       return true;
     });
-  }, [summaries, deptFilter, periodFilter]);
+    const dir = sortDir === "asc" ? 1 : -1;
+    const value = (row: SummaryRow): string | number => {
+      if (sortKey === "name") return row.staff?.name ?? "";
+      if (sortKey === "period") return row.periodLabel;
+      if (sortKey === "present") return row.presentDays;
+      if (sortKey === "absent") return row.absentDays;
+      if (sortKey === "late") return row.lateCount;
+      if (sortKey === "overtime") return row.totalOvertimeMinutes;
+      return row.disciplineScore;
+    };
+    return [...rows].sort((a, b) => {
+      const left = value(a);
+      const right = value(b);
+      const compared =
+        typeof left === "string" || typeof right === "string"
+          ? String(left).localeCompare(String(right), "id")
+          : left - right;
+      if (compared !== 0) return compared * dir;
+      const name = (a.staff?.name ?? "").localeCompare(b.staff?.name ?? "", "id");
+      if (name !== 0) return name;
+      return b.periodLabel.localeCompare(a.periodLabel);
+    });
+  }, [summaries, deptFilter, staffFilter, periodFilter, sortKey, sortDir]);
 
   const avgScore =
     filtered.length === 0
       ? null
       : filtered.reduce((sum, s) => sum + s.disciplineScore, 0) / filtered.length;
 
-  const staffOptions = useMemo(() => {
-    const list =
-      deptFilter === "all"
-        ? staff
-        : staff.filter((s) => s.departmentId === deptFilter);
-    return [...list].sort((a, b) => a.name.localeCompare(b.name, "id"));
-  }, [staff, deptFilter]);
+  function toggleSort(key: SortKey) {
+    if (sortKey === key) {
+      setSortDir((current) => (current === "asc" ? "desc" : "asc"));
+      return;
+    }
+    setSortKey(key);
+    setSortDir(key === "name" || key === "period" ? "asc" : "desc");
+  }
 
-  const deleteAnchor =
-    deleteUnit === "month"
-      ? deleteMonth
-      : deleteUnit === "period"
-        ? deletePeriod
-        : deleteDate;
-
-  const deletePreview = useMemo(() => {
-    if (!deleteAnchor) return null;
-    const range = resolveDisciplineDeleteRange(deleteUnit, deleteAnchor);
-    return "error" in range ? null : range;
-  }, [deleteUnit, deleteAnchor]);
-
-  const deleteStaff = staff.find((s) => s.id === deleteStaffId) ?? null;
+  const deleteHref = useMemo(() => {
+    const params = new URLSearchParams();
+    if (deptFilter !== "all") params.set("dept", deptFilter);
+    if (periodFilter !== "all") params.set("period", periodFilter);
+    const query = params.toString();
+    return query
+      ? `/master/attendance/hapus?${query}`
+      : "/master/attendance/hapus";
+  }, [deptFilter, periodFilter]);
 
   async function importFromDisk() {
     setImporting(true);
@@ -265,27 +303,6 @@ export function AttendanceMaster({
     void refreshList(periodFilter === "all" ? undefined : periodFilter);
   }
 
-  function submitDelete() {
-    if (!deletePreview) {
-      setError("Lengkapi tanggal, minggu, bulan, atau periode yang akan dihapus.");
-      return;
-    }
-    if (deleteScope === "staff" && !deleteStaffId) {
-      setError("Pilih staf yang datanya akan dihapus.");
-      return;
-    }
-    void deleteDiscipline({
-      scope: deleteScope,
-      staffId: deleteScope === "staff" ? deleteStaffId : undefined,
-      unit: deleteUnit,
-      anchor: deleteAnchor,
-      who: deleteStaff
-        ? `${deleteStaff.name} (${deleteStaff.employeeCode})`
-        : "",
-      label: deletePreview.label,
-    });
-  }
-
   return (
     <div className="space-y-4">
       <div className="panel space-y-3 p-4 sm:p-5">
@@ -332,18 +349,45 @@ export function AttendanceMaster({
         {error ? <p className="text-sm text-danger">{error}</p> : null}
       </div>
 
-      <div className="panel grid gap-3 p-3 sm:grid-cols-2 sm:p-4">
+      <div className="panel space-y-3 p-3 sm:p-4">
+        <div className="grid gap-3 lg:grid-cols-3">
         <label className="text-sm">
           <span className="text-xs text-ink-muted">Filter departemen</span>
           <select
             className="mt-1 w-full rounded-xl border border-line bg-bg-elevated px-3 py-2.5"
             value={deptFilter}
-            onChange={(e) => setDeptFilter(e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value;
+              setDeptFilter(next);
+              setStaffFilter((current) => {
+                if (current === "all") return current;
+                const member = staff.find((item) => item.id === current);
+                if (!member || (next !== "all" && member.departmentId !== next)) {
+                  return "all";
+                }
+                return current;
+              });
+            }}
           >
             <option value="all">Semua</option>
             {departments.map((d) => (
               <option key={d.id} value={d.id}>
                 {d.code} — {d.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="text-sm">
+          <span className="text-xs text-ink-muted">Filter karyawan</span>
+          <select
+            className="mt-1 w-full rounded-xl border border-line bg-bg-elevated px-3 py-2.5"
+            value={staffFilter}
+            onChange={(e) => setStaffFilter(e.target.value)}
+          >
+            <option value="all">Semua karyawan</option>
+            {staffOptions.map((member) => (
+              <option key={member.id} value={member.id}>
+                {member.employeeCode} — {member.name}
               </option>
             ))}
           </select>
@@ -375,141 +419,14 @@ export function AttendanceMaster({
             impor Excel yang berisi tanggal di rentang periode itu.
           </p>
         </label>
-      </div>
-
-      <div className="panel space-y-3 p-4 sm:p-5">
-        <div>
-          <h2 className="font-semibold">Hapus data kedisiplinan</h2>
-          <p className="mt-1 text-sm text-ink-muted">
-            Menghapus baris absensi, lalu skor periode (tanggal 21–20) dan
-            penilaian fungsi Kedisiplinan &amp; Kehadiran dihitung ulang.
-            Minggu dihitung Senin–Minggu. Bulan kalender adalah tanggal 1
-            sampai akhir bulan. Periode disiplin adalah tanggal 21 sampai 20
-            bulan berikutnya.
-          </p>
         </div>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <label className="text-sm">
-            <span className="text-xs text-ink-muted">Cakupan</span>
-            <select
-              className="mt-1 w-full rounded-xl border border-line bg-bg-elevated px-3 py-2.5"
-              value={deleteScope}
-              onChange={(e) =>
-                setDeleteScope(e.target.value === "all" ? "all" : "staff")
-              }
-            >
-              <option value="staff">Satu staf</option>
-              <option value="all">Semua staf</option>
-            </select>
-          </label>
-          {deleteScope === "staff" ? (
-            <label className="text-sm">
-              <span className="text-xs text-ink-muted">Staf</span>
-              <select
-                className="mt-1 w-full rounded-xl border border-line bg-bg-elevated px-3 py-2.5"
-                value={deleteStaffId}
-                onChange={(e) => setDeleteStaffId(e.target.value)}
-              >
-                <option value="">Pilih staf</option>
-                {staffOptions.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.employeeCode} — {s.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : (
-            <p className="self-end rounded-xl border border-danger/30 bg-danger-soft px-3 py-2.5 text-sm text-danger">
-              Semua staf pada rentang yang dipilih akan terhapus.
-            </p>
-          )}
-          <label className="text-sm">
-            <span className="text-xs text-ink-muted">Satuan</span>
-            <select
-              className="mt-1 w-full rounded-xl border border-line bg-bg-elevated px-3 py-2.5"
-              value={deleteUnit}
-              onChange={(e) =>
-                setDeleteUnit(e.target.value as DisciplineDeleteUnit)
-              }
-            >
-              <option value="day">Per hari</option>
-              <option value="week">Per minggu</option>
-              <option value="month">Per bulan kalender</option>
-              <option value="period">Per periode disiplin (21–20)</option>
-            </select>
-          </label>
-          {deleteUnit === "month" ? (
-            <label className="text-sm">
-              <span className="text-xs text-ink-muted">Bulan</span>
-              <input
-                type="month"
-                value={deleteMonth}
-                onChange={(e) => setDeleteMonth(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-line bg-bg-elevated px-3 py-2.5"
-              />
-            </label>
-          ) : deleteUnit === "period" ? (
-            <label className="text-sm">
-              <span className="text-xs text-ink-muted">Periode disiplin</span>
-              <select
-                className="mt-1 w-full rounded-xl border border-line bg-bg-elevated px-3 py-2.5"
-                value={deletePeriod}
-                onChange={(e) => setDeletePeriod(e.target.value)}
-              >
-                <option value="">Pilih periode</option>
-                {periodList.map((p) => (
-                  <option key={p} value={p}>
-                    {formatDisciplinePeriodLabel(p)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : (
-            <label className="text-sm">
-              <span className="text-xs text-ink-muted">
-                {deleteUnit === "week" ? "Tanggal di dalam minggu" : "Tanggal"}
-              </span>
-              <input
-                type="date"
-                value={deleteDate}
-                onChange={(e) => setDeleteDate(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-line bg-bg-elevated px-3 py-2.5"
-              />
-            </label>
-          )}
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={submitDelete}
-            disabled={deleting || importing}
-            className="rounded-xl border border-danger/30 bg-danger-soft px-4 py-2.5 text-sm font-medium text-danger disabled:opacity-60"
+        <div className="flex justify-end">
+          <Link
+            href={deleteHref}
+            className="rounded-xl border border-danger/30 px-4 py-2.5 text-sm font-medium text-danger hover:bg-danger/5"
           >
-            {deleting ? "Menghapus..." : "Hapus data"}
-          </button>
-          {periodFilter !== "all" ? (
-            <button
-              type="button"
-              disabled={deleting || importing}
-              onClick={() =>
-                void deleteDiscipline({
-                  scope: "all",
-                  unit: "period",
-                  anchor: periodFilter,
-                  who: "SEMUA staf",
-                  label: `periode disiplin ${formatDisciplinePeriodLabel(periodFilter)}`,
-                })
-              }
-              className="rounded-xl border border-danger/30 px-4 py-2.5 text-sm font-medium text-danger hover:bg-danger/5 disabled:opacity-60"
-            >
-              Hapus semua staf pada periode yang difilter
-            </button>
-          ) : null}
-          {deletePreview ? (
-            <p className="text-xs text-ink-muted">
-              Rentang: {deletePreview.label}
-            </p>
-          ) : null}
+            Hapus data
+          </Link>
         </div>
       </div>
 
@@ -533,21 +450,58 @@ export function AttendanceMaster({
 
         {filtered.length === 0 ? (
           <p className="px-4 py-8 text-center text-sm text-ink-muted">
-            Belum ada data. Impor Excel absensi terlebih dahulu.
+            {summaries.length === 0
+              ? "Belum ada data. Impor Excel absensi terlebih dahulu."
+              : "Tidak ada data untuk filter ini."}
           </p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[980px] text-left text-sm">
               <thead>
                 <tr className="border-b border-line bg-bg-elevated/70 text-xs text-ink-muted uppercase">
-                  <th className="px-4 py-2.5 font-medium">Staf</th>
-                  <th className="px-4 py-2.5 font-medium">Periode</th>
-                  <th className="px-4 py-2.5 font-medium">Hadir</th>
-                  <th className="px-4 py-2.5 font-medium">Absen</th>
-                  <th className="px-4 py-2.5 font-medium">Telat</th>
+                  <SortHeader
+                    label="Staf"
+                    active={sortKey === "name"}
+                    dir={sortDir}
+                    onClick={() => toggleSort("name")}
+                  />
+                  <SortHeader
+                    label="Periode"
+                    active={sortKey === "period"}
+                    dir={sortDir}
+                    onClick={() => toggleSort("period")}
+                  />
+                  <SortHeader
+                    label="Hadir"
+                    active={sortKey === "present"}
+                    dir={sortDir}
+                    onClick={() => toggleSort("present")}
+                  />
+                  <SortHeader
+                    label="Absen"
+                    active={sortKey === "absent"}
+                    dir={sortDir}
+                    onClick={() => toggleSort("absent")}
+                  />
+                  <SortHeader
+                    label="Telat"
+                    active={sortKey === "late"}
+                    dir={sortDir}
+                    onClick={() => toggleSort("late")}
+                  />
                   <th className="px-4 py-2.5 font-medium">Pelanggaran</th>
-                  <th className="px-4 py-2.5 font-medium">Lembur</th>
-                  <th className="px-4 py-2.5 font-medium">Skor</th>
+                  <SortHeader
+                    label="Lembur"
+                    active={sortKey === "overtime"}
+                    dir={sortDir}
+                    onClick={() => toggleSort("overtime")}
+                  />
+                  <SortHeader
+                    label="Skor"
+                    active={sortKey === "score"}
+                    dir={sortDir}
+                    onClick={() => toggleSort("score")}
+                  />
                   <th className="px-4 py-2.5 font-medium">Aksi</th>
                 </tr>
               </thead>
@@ -631,5 +585,32 @@ export function AttendanceMaster({
         )}
       </div>
     </div>
+  );
+}
+
+function SortHeader({
+  label,
+  active,
+  dir,
+  onClick,
+}: {
+  label: string;
+  active: boolean;
+  dir: "asc" | "desc";
+  onClick: () => void;
+}) {
+  return (
+    <th className="px-4 py-2.5 font-medium">
+      <button
+        type="button"
+        onClick={onClick}
+        className={`inline-flex items-center gap-1 uppercase hover:text-ink ${
+          active ? "text-ink" : ""
+        }`}
+      >
+        {label}
+        <span aria-hidden="true">{active ? (dir === "asc" ? "↑" : "↓") : "↕"}</span>
+      </button>
+    </th>
   );
 }
