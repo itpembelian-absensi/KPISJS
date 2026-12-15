@@ -15,6 +15,8 @@ export type ExcelAttendanceRow = {
   lateMinutes: number;
   earlyLeaveMinutes: number;
   overtimeMinutes: number;
+  /** Menit lembur dari kolom Excel. Null bila kolom kosong, lalu dihitung dari jam pulang. */
+  sheetOvertimeMinutes: number | null;
   status: AttendanceStatus;
   absenceCode: string;
   fullName?: string;
@@ -187,8 +189,6 @@ function parseExportAttendanceRow(
   const scheduleOut = pick(row, ["Schedule Out"]);
   const sinM = timeToMinutes(scheduleIn);
   const soutM = timeToMinutes(scheduleOut);
-  const cinM = timeToMinutes(cin);
-  const coutM = timeToMinutes(cout);
 
   // Status
   let status: AttendanceStatus = "present";
@@ -205,49 +205,33 @@ function parseExportAttendanceRow(
     status = "absent";
   }
 
-  // Late: check-in setelah schedule in (grace 5 menit)
-  let lateMinutes = 0;
-  if (status === "present" && cinM != null && sinM != null && sinM > 0) {
-    const diff = cinM - sinM;
-    if (diff > 5) lateMinutes = diff;
-  }
-
-  // Early leave: check-out sebelum schedule out (min 15 menit)
-  let earlyLeaveMinutes = 0;
-  if (status === "present" && coutM != null && soutM != null && soutM > 0) {
-    const diff = soutM - coutM;
-    if (diff > 15) earlyLeaveMinutes = diff;
-  }
-
-  // Overtime: dari kolom OT, atau check-out setelah schedule
-  let overtimeMinutes = Math.round(
-    toNumber(pick(row, ["Lembur (menit)", "Lembur", "Overtime Minutes", "OT"])),
-  );
+  const otColumnRaw = pick(row, [
+    "Lembur (menit)",
+    "Lembur",
+    "Overtime Minutes",
+    "OT",
+  ]);
   const otAfterRaw = pick(row, ["Overtime After"]);
   const otBeforeRaw = pick(row, ["Overtime Before"]);
-  // Jika Overtime After/Before berupa jam (HH:MM) = durasi dari jam 00
-  const otAfterM = timeToMinutes(otAfterRaw);
-  const otBeforeM = timeToMinutes(otBeforeRaw);
-  if (clean(otAfterRaw) || clean(otBeforeRaw)) {
-    overtimeMinutes += (otAfterM ?? 0) + (otBeforeM ?? 0);
-  } else if (
-    status === "present" &&
-    coutM != null &&
-    soutM != null &&
-    soutM > 0 &&
-    coutM > soutM + 15
-  ) {
-    overtimeMinutes = coutM - soutM;
-  }
+  const hasSheetOvertime = Boolean(
+    clean(otColumnRaw) || clean(otAfterRaw) || clean(otBeforeRaw),
+  );
+  const sheetOvertimeMinutes = hasSheetOvertime
+    ? Math.round(toNumber(otColumnRaw)) +
+      (clean(otAfterRaw) || clean(otBeforeRaw)
+        ? (timeToMinutes(otAfterRaw) ?? 0) + (timeToMinutes(otBeforeRaw) ?? 0)
+        : 0)
+    : null;
 
   return {
     employeeCode,
     workDate,
     clockIn: cin,
     clockOut: cout,
-    lateMinutes,
-    earlyLeaveMinutes,
-    overtimeMinutes: Math.max(0, overtimeMinutes),
+    lateMinutes: 0,
+    earlyLeaveMinutes: 0,
+    overtimeMinutes: Math.max(0, sheetOvertimeMinutes ?? 0),
+    sheetOvertimeMinutes,
     status,
     absenceCode: codedStatus ? absenceCode : "",
     ...pickStaffProfile(row),
@@ -328,6 +312,7 @@ function parseSimpleRow(row: Record<string, unknown>): ExcelAttendanceRow | null
     lateMinutes,
     earlyLeaveMinutes,
     overtimeMinutes,
+    sheetOvertimeMinutes: overtimeMinutes > 0 ? overtimeMinutes : null,
     status,
     absenceCode: codedStatus ? note : "",
     ...pickStaffProfile(row),

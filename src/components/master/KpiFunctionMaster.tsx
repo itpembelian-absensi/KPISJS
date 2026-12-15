@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { compareByMaju, majuLabel, type MajuGroup } from "@/lib/kpi-maju";
+import { compareByMaju, groupKpiFunctions, type MajuGroup } from "@/lib/kpi-maju";
 import type { Department, KpiFunction } from "@/lib/types";
 
 function resolveDeptFilter(
@@ -53,11 +53,6 @@ export function KpiFunctionMaster({
         .reduce((sum, f) => sum + f.weightPercent, 0),
     [filtered],
   );
-
-  const deptLabel = (id: string) => {
-    const d = departments.find((x) => x.id === id);
-    return d ? `${d.code} — ${d.name}` : "—";
-  };
 
   const listQuery =
     deptFilter !== "all"
@@ -155,19 +150,19 @@ export function KpiFunctionMaster({
       ) : null}
 
       <div className="panel overflow-hidden">
-        <div className="border-b border-line px-4 py-3">
-          <div className="flex flex-wrap items-end justify-between gap-2">
-            <div>
-              <h2 className="font-semibold">Daftar fungsi KPI</h2>
-              <p className="text-xs text-ink-muted">
-                Fungsi dikelompokkan MAJU:{" "}
-                {majuGroups
-                  .filter((group) => group.active)
-                  .map((group) => `${group.name} ${group.weightPercent}%`)
-                  .join(", ")}
-                .
-              </p>
-            </div>
+        <div className="flex flex-wrap items-end justify-between gap-2 border-b border-line px-4 py-3">
+          <div>
+            <h2 className="font-semibold">Daftar fungsi KPI</h2>
+            <p className="text-xs text-ink-muted">
+              Fungsi dikelompokkan MAJU:{" "}
+              {majuGroups
+                .filter((group) => group.active)
+                .map((group) => `${group.name} ${group.weightPercent}%`)
+                .join(", ")}
+              .
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
             <p
               className={`text-sm font-semibold ${
                 Math.abs(activeTotal - 100) < 0.01 ? "text-ok" : "text-warn"
@@ -176,6 +171,14 @@ export function KpiFunctionMaster({
               Total aktif filter:{" "}
               {activeTotal.toFixed(activeTotal % 1 ? 1 : 0)}%
             </p>
+            {deptFilter !== "all" ? (
+              <Link
+                href={`/master/kpi-score-rules?departmentId=${encodeURIComponent(deptFilter)}`}
+                className="rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs font-medium hover:border-brand hover:text-brand"
+              >
+                Lihat aturan skor departemen
+              </Link>
+            ) : null}
           </div>
         </div>
 
@@ -187,54 +190,136 @@ export function KpiFunctionMaster({
             </Link>
           </p>
         ) : (
-          filtered.map((f) => (
-            <div
-              key={f.id}
-              className="flex flex-col gap-2 border-b border-line px-3 py-3 sm:flex-row sm:items-start sm:justify-between sm:px-4"
-            >
-              <div className="min-w-0">
-                <p className="text-[11px] text-ink-muted">
-                  {deptLabel(f.departmentId)}
-                </p>
-                <div className="mt-0.5 flex flex-wrap items-center gap-2">
-                  <p className="font-medium">{f.name}</p>
-                  <span className="rounded-md bg-bg-elevated px-2 py-0.5 text-[11px] font-medium text-ink-muted">
-                    {majuLabel(f.groupCode, majuGroups)}
-                  </span>
-                  <span className="rounded-md bg-brand-soft px-2 py-0.5 text-[11px] font-semibold text-brand-deep">
-                    {f.weightPercent}%
-                  </span>
-                </div>
-                <p className="mt-1 text-xs leading-relaxed text-ink-muted">
-                  {f.focus || "—"}
-                </p>
-              </div>
-              <div className="flex shrink-0 flex-wrap items-center gap-2">
-                <span
-                  className={`rounded-md px-2 py-0.5 text-[11px] ${
-                    f.active ? "bg-ok-soft text-ok" : "bg-line text-ink-muted"
-                  }`}
-                >
-                  {f.active ? "Aktif" : "Nonaktif"}
-                </span>
-                <Link
-                  href={`/master/kpi-functions/${f.id}/edit${listQuery}`}
-                  className="rounded-lg border border-line px-3 py-1.5 text-xs font-medium hover:bg-bg-elevated"
-                >
-                  Change
-                </Link>
-                <button
-                  type="button"
-                  onClick={() => remove(f)}
-                  className="rounded-lg border border-danger/30 px-3 py-1.5 text-xs text-danger hover:bg-danger/5"
-                >
-                  Delete
-                </button>
-              </div>
-            </div>
-          ))
+          <FunctionTables
+            departments={
+              deptFilter === "all"
+                ? departments.filter((department) =>
+                    filtered.some((item) => item.departmentId === department.id),
+                  )
+                : departments.filter((department) => department.id === deptFilter)
+            }
+            functions={filtered}
+            majuGroups={majuGroups}
+            showAllGroups={deptFilter !== "all"}
+            listQuery={listQuery}
+            onDelete={remove}
+          />
         )}
       </div>
+    </div>
+  );
+}
+
+function FunctionTables({
+  departments,
+  functions,
+  majuGroups,
+  showAllGroups,
+  listQuery,
+  onDelete,
+}: {
+  departments: Department[];
+  functions: KpiFunction[];
+  majuGroups: MajuGroup[];
+  showAllGroups: boolean;
+  listQuery: string;
+  onDelete: (item: KpiFunction) => void;
+}) {
+  return (
+    <div className="space-y-6">
+      {departments.map((department) => {
+        const rows = functions.filter((item) => item.departmentId === department.id);
+        const groups = groupKpiFunctions(rows, majuGroups).filter(
+          (entry) => showAllGroups || entry.items.length > 0,
+        );
+        return (
+          <div key={department.id} className="overflow-x-auto">
+            <p className="px-4 pt-3 text-xs text-ink-muted">
+              {department.code} — {department.name}
+            </p>
+            <table className="w-full min-w-[720px] text-left text-sm">
+              <thead>
+                <tr className="border-b border-line bg-bg-elevated/70 text-xs text-ink-muted uppercase">
+                  <th className="px-4 py-2.5 font-medium">Fungsi</th>
+                  <th className="w-24 px-4 py-2.5 font-medium">Bobot</th>
+                  <th className="px-4 py-2.5 font-medium">Fokus standar</th>
+                  <th className="px-4 py-2.5 font-medium">Aturan</th>
+                  <th className="px-4 py-2.5 font-medium">Aksi</th>
+                </tr>
+              </thead>
+              <tbody>
+                {groups.map(({ group, items }) => (
+                  <Fragment key={`${department.id}-${group.code}`}>
+                    <tr className="border-b border-line bg-bg-elevated/80">
+                      <td className="px-4 py-2.5 font-semibold">
+                        {group.code} — {group.name}
+                        <span className="ml-2 font-normal text-ink-muted">
+                          {group.subtitle}
+                        </span>
+                      </td>
+                      <td className="px-4 py-2.5">
+                        <span className="rounded-md bg-brand px-2 py-0.5 text-xs font-semibold text-white">
+                          {group.weightPercent}%
+                        </span>
+                      </td>
+                      <td className="px-4 py-2.5 text-xs text-ink-muted">
+                        {items.length === 0
+                          ? "Belum ada fungsi di grup ini"
+                          : `${items.length} fungsi`}
+                      </td>
+                      <td />
+                      <td />
+                    </tr>
+                    {items.map((item) => (
+                      <tr key={item.id} className="border-b border-line">
+                        <td className="px-4 py-3 pl-8 font-medium">
+                          {item.name}
+                          {item.active ? null : (
+                            <span className="ml-2 rounded-md bg-line px-2 py-0.5 text-[11px] font-normal text-ink-muted">
+                              Nonaktif
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3">
+                          <span className="rounded-md bg-brand-soft px-2 py-0.5 text-xs font-semibold text-brand-deep">
+                            {item.weightPercent}%
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-ink-muted">{item.focus || "—"}</td>
+                        <td className="px-4 py-3">
+                          <Link
+                            href={`/master/kpi-score-rules?departmentId=${encodeURIComponent(item.departmentId)}`}
+                            className="rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-medium hover:border-brand hover:text-brand"
+                          >
+                            Lihat aturan
+                          </Link>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex flex-wrap gap-1.5">
+                            <Link
+                              href={`/master/kpi-functions/${item.id}/edit${listQuery}`}
+                              className="rounded-lg border border-line px-2.5 py-1 text-xs font-medium hover:bg-bg-elevated"
+                            >
+                              Change
+                            </Link>
+                            <button
+                              type="button"
+                              onClick={() => onDelete(item)}
+                              className="rounded-lg border border-danger/30 px-2.5 py-1 text-xs text-danger hover:bg-danger/5"
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        );
+      })}
     </div>
   );
 }

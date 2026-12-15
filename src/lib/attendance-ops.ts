@@ -29,6 +29,12 @@ import {
   resolveDisciplineDeleteRange,
   type DisciplineDeleteUnit,
 } from "./discipline-period";
+import {
+  defaultTalentaSchedule,
+  measureTalentaClocks,
+  workScheduleMap,
+  type TalentaSchedule,
+} from "./talenta-schedule";
 import { upsertKpiAssessment } from "./kpi-ops";
 import {
   ensureDepartmentKpiTemplates,
@@ -797,6 +803,121 @@ function setDisciplinePeriodMode() {
   setMeta(DISCIPLINE_PERIOD_META, "21-20");
 }
 
+const TALENTA_SCHEDULE_META = "talenta_schedule_v1";
+
+function scheduleForStaff(
+  schedules: Map<string, TalentaSchedule>,
+  departmentId: string | undefined,
+): TalentaSchedule {
+  if (!departmentId) return defaultTalentaSchedule("");
+  return schedules.get(departmentId) ?? defaultTalentaSchedule("");
+}
+
+/** Hitung ulang telat dan pulang cepat satu departemen setelah jadwal master berubah. */
+export function recalculateDepartmentClockMetrics(departmentId: string) {
+  const db = getDb();
+  const schedule =
+    workScheduleMap().get(departmentId) ?? defaultTalentaSchedule("");
+  const rows = db
+    .prepare(
+      `SELECT r.id, r.clock_in, r.clock_out, r.status, r.work_date
+       FROM attendance_records r
+       INNER JOIN staff s ON s.id = r.staff_id
+       WHERE s.department_id = ?`,
+    )
+    .all(departmentId) as Array<{
+    id: string;
+    clock_in: string | null;
+    clock_out: string | null;
+    status: string;
+    work_date: string;
+  }>;
+  const update = db.prepare(
+    `UPDATE attendance_records
+     SET late_minutes = ?, early_leave_minutes = ?, overtime_minutes = ?
+     WHERE id = ?`,
+  );
+  const staffIds = new Set<string>();
+  const periods = new Set<string>();
+  const staffRows = db
+    .prepare("SELECT id FROM staff WHERE department_id = ?")
+    .all(departmentId) as Array<{ id: string }>;
+  for (const member of staffRows) staffIds.add(member.id);
+  const apply = db.transaction(() => {
+    for (const row of rows) {
+      const clocks = measureTalentaClocks({
+        status: row.status,
+        clockIn: row.clock_in,
+        clockOut: row.clock_out,
+        sheetOvertimeMinutes: null,
+        schedule,
+      });
+      update.run(
+        clocks.lateMinutes,
+        clocks.earlyLeaveMinutes,
+        clocks.overtimeMinutes,
+        row.id,
+      );
+      periods.add(disciplinePeriodFromDate(row.work_date));
+    }
+  });
+  apply();
+  if (staffIds.size > 0 && periods.size > 0) {
+    rebuildPeriodSummaries([...staffIds], [...periods], "Jadwal kerja");
+  }
+}
+
+/** Tulis ulang menit telat dan pulang cepat dari jam absen menurut jadwal Talenta. */
+export function ensureTalentaScheduleMetrics() {
+  if (getMeta(TALENTA_SCHEDULE_META) === "0830-1745-ot60") return;
+  const db = getDb();
+  const schedules = workScheduleMap();
+  const staffDepartment = new Map(
+    (
+      db.prepare("SELECT id, department_id FROM staff").all() as Array<{
+        id: string;
+        department_id: string;
+      }>
+    ).map((member) => [member.id, member.department_id] as const),
+  );
+  const rows = db
+    .prepare(
+      `SELECT id, staff_id, clock_in, clock_out, status FROM attendance_records`,
+    )
+    .all() as Array<{
+    id: string;
+    staff_id: string;
+    clock_in: string | null;
+    clock_out: string | null;
+    status: string;
+  }>;
+  const update = db.prepare(
+    `UPDATE attendance_records
+     SET late_minutes = ?, early_leave_minutes = ?, overtime_minutes = ?
+     WHERE id = ?`,
+  );
+  const apply = db.transaction(() => {
+    for (const row of rows) {
+      const clocks = measureTalentaClocks({
+        status: row.status,
+        clockIn: row.clock_in,
+        clockOut: row.clock_out,
+        sheetOvertimeMinutes: null,
+        schedule: scheduleForStaff(schedules, staffDepartment.get(row.staff_id)),
+      });
+      update.run(
+        clocks.lateMinutes,
+        clocks.earlyLeaveMinutes,
+        clocks.overtimeMinutes,
+        row.id,
+      );
+    }
+  });
+  apply();
+  setMeta(TALENTA_SCHEDULE_META, "0830-1745-ot60");
+  if (rows.length > 0) rebuildAllDisciplineSummaries("Jadwal Talenta");
+}
+
 function ensureDisciplinePeriodMode() {
   if (getMeta(DISCIPLINE_PERIOD_META) === "21-20") return;
   rebuildAllDisciplineSummaries();
@@ -812,9 +933,12 @@ function importRows(
 
   removeAttendanceWithoutStaff();
 
+  ensureTalentaScheduleMetrics();
+
   const staffByCode = new Map(
     listStaff().map((s) => [s.employeeCode.toLowerCase(), s] as const),
   );
+  const schedules = workScheduleMap();
 
   let imported = 0;
   let updated = 0;
@@ -833,6 +957,14 @@ function importRows(
         continue;
       }
 
+      const clocks = measureTalentaClocks({
+        status: row.status,
+        clockIn: row.clockIn,
+        clockOut: row.clockOut,
+        sheetOvertimeMinutes: row.sheetOvertimeMinutes,
+        schedule: scheduleForStaff(schedules, staff.departmentId),
+      });
+
       const existing = db
         .prepare(
           `SELECT id FROM attendance_records
@@ -850,9 +982,9 @@ function importRows(
         ).run(
           row.clockIn,
           row.clockOut,
-          row.lateMinutes,
-          row.earlyLeaveMinutes,
-          row.overtimeMinutes,
+          clocks.lateMinutes,
+          clocks.earlyLeaveMinutes,
+          clocks.overtimeMinutes,
           row.status,
           row.absenceCode || "",
           sourceFile,
@@ -873,9 +1005,9 @@ function importRows(
           row.workDate,
           row.clockIn,
           row.clockOut,
-          row.lateMinutes,
-          row.earlyLeaveMinutes,
-          row.overtimeMinutes,
+          clocks.lateMinutes,
+          clocks.earlyLeaveMinutes,
+          clocks.overtimeMinutes,
           row.status,
           row.absenceCode || "",
           sourceFile,
@@ -1111,6 +1243,7 @@ export function listAttendanceSummaries(filters?: {
 }): Array<AttendancePeriodSummary & { staff: StaffMember | null }> {
   listStaff(); // ensure db
   removeAttendanceWithoutStaff();
+  ensureTalentaScheduleMetrics();
   ensureDisciplinePeriodMode();
   ensureDisciplineScoreIndicators();
   let sql = "SELECT * FROM attendance_period_summaries";

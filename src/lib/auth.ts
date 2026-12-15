@@ -515,6 +515,12 @@ export const NAV_ENTRIES: NavEntry[] = [
           roles: ["admin", "it_staff"],
         },
         {
+          href: "/master/work-schedules",
+          label: "Jadwal Kerja",
+          hint: "Jam masuk, toleransi telat, jam pulang, dan ketentuan lembur",
+          roles: ["admin", "it_staff"],
+        },
+        {
           href: "/master/departments",
           label: "Departemen",
           hint: "Data departemen",

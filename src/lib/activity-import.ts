@@ -81,7 +81,7 @@ function norm(value: string): string {
 }
 
 function parseDate(raw: string): string | null {
-  const s = raw.trim();
+  const s = raw.trim().replace(/\s+/g, "");
   if (!s || /^_+$/.test(s) || s.includes("__")) return null;
   const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
@@ -995,6 +995,42 @@ function emptyImport(warnings: string[]) {
   };
 }
 
+function reportHasContent(detail: DailyReportDetail | null | undefined): boolean {
+  if (!detail) return false;
+  const fields = [
+    detail.nama,
+    detail.areaHariIni,
+    detail.hariKe,
+    detail.wilayah,
+    detail.kota,
+    detail.channelUtama,
+    detail.hari,
+    detail.visitAktual,
+    detail.followUpAktual,
+    detail.quotationAktual,
+    detail.newJabodetabekAktual,
+    detail.newJabodetabekName,
+    detail.newLuarKotaAktual,
+    detail.newLuarKotaName,
+    detail.contactAktual,
+    detail.leadJabodetabekAktual,
+    detail.leadLuarKotaAktual,
+    detail.omsetTotal,
+    detail.omsetTarget,
+    detail.omsetKurangHari,
+    detail.omsetKurangBulan,
+  ];
+  if (fields.some((value) => value.trim())) return true;
+  return (
+    detail.visits.some((row) => row.customer.trim()) ||
+    detail.contacts.some((row) => row.customer.trim()) ||
+    detail.deals.some((row) => row.customer.trim() || row.product.trim()) ||
+    detail.plans.some((row) => row.place.trim() || row.purpose.trim()) ||
+    detail.followUps.some((row) => row.priority.trim() || row.reason.trim()) ||
+    detail.prospects.some((row) => row.name.trim())
+  );
+}
+
 function saveActivityDrafts(
   drafts: Draft[],
   warnings: string[],
@@ -1006,26 +1042,46 @@ function saveActivityDrafts(
   );
   const functions = listKpiFunctions(true, department.id);
   const projects = listKpiProjects(department.id);
-  const existing = new Set(
-    listKpiActivities(department.id).map((item) =>
+  const byKey = new Map<string, KpiActivity>();
+  for (const item of listKpiActivities(department.id)) {
+    byKey.set(
       duplicateKey(item.title, item.activityDate, item.status, item.frequency),
-    ),
-  );
+      item,
+    );
+    if (item.detail) {
+      byKey.set(
+        duplicateKey(
+          item.title,
+          item.detail.tanggal || null,
+          item.status,
+          item.frequency,
+        ),
+        item,
+      );
+    }
+  }
   const seen = new Set<string>();
   let skipped = 0;
+  let blankReports = 0;
   const ready: Array<Parameters<typeof upsertKpiActivity>[0]> = [];
 
   for (const draft of drafts.slice(0, MAX_ROWS)) {
+    if (draft.detail && !reportHasContent(draft.detail)) {
+      blankReports += 1;
+      continue;
+    }
     const assignee = resolveStaff(staff, draft.assigneeName, warnings);
     const kpiFunction = resolveFunction(functions, draft.functionName, warnings);
     const project = resolveProject(projects, draft.projectName, warnings);
     const key = duplicateKey(draft.title, draft.activityDate, draft.status, frequency);
-    if (existing.has(key) || seen.has(key)) {
+    const previous = byKey.get(key);
+    if ((previous && reportHasContent(previous.detail)) || seen.has(key)) {
       skipped += 1;
       continue;
     }
     seen.add(key);
     ready.push({
+      ...(previous ? { id: previous.id } : {}),
       title: draft.title,
       departmentId: department.id,
       description: draft.description,
@@ -1044,7 +1100,10 @@ function saveActivityDrafts(
       activities: [] as KpiActivity[],
       skipped,
       warnings,
-      error: "Semua baris sudah ada, tidak ada kegiatan baru.",
+      error:
+        blankReports > 0
+          ? "Isi laporan di Word masih kosong. Ganti garis bawah nama, customer, deal, dan rencana, simpan, lalu unggah lagi."
+          : "Semua baris sudah ada, tidak ada kegiatan baru.",
     };
   }
 

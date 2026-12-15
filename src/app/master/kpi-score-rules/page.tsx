@@ -8,12 +8,19 @@ import { listDepartments, listKpiFunctions } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
-export default async function KpiScoreRulesPage() {
+export default async function KpiScoreRulesPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ departmentId?: string }>;
+}) {
   await requireMasterMenu("/master/kpi-score-rules");
   ensureDepartmentScoreRules();
+  const query = await searchParams;
 
   const departments = listDepartments(true);
+  const requested = departments.find((item) => item.id === query.departmentId);
   const defaultDepartmentId =
+    requested?.id ||
     departments.find((d) => d.code.toUpperCase() === "IT")?.id ||
     departments.find((d) => d.code.toUpperCase() === "MTR")?.id ||
     departments[0]?.id ||

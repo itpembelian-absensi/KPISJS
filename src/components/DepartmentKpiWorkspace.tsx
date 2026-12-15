@@ -6,6 +6,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ActivityPhotoSlider } from "@/components/ActivityPhotoSlider";
 import { ActivityDocumentList } from "@/components/ActivityDocumentList";
 import { ActivityExportBar } from "@/components/ActivityExportBar";
+import { DailyReportForm } from "@/components/DailyReportForm";
+import { reportTitle, summarizeDailyReport } from "@/lib/daily-report";
 import { hasActivityField } from "@/lib/activity-fields";
 import { WaReportWorkspace } from "@/components/WaReportWorkspace";
 import {
@@ -69,6 +71,7 @@ import type {
   AttendancePeriodSummary,
   Department,
   ItMember,
+  DailyReportDetail,
   KpiActivity,
   KpiActivityFrequency,
   KpiAssessment,
@@ -81,11 +84,10 @@ import type {
   Ticket,
 } from "@/lib/types";
 
-type Tab = "fungsi" | "project" | "kegiatan" | "lapor_wa" | "penilaian" | "kedisiplinan";
+type Tab = "project" | "kegiatan" | "lapor_wa" | "penilaian" | "kedisiplinan";
 type DisciplineRow = AttendancePeriodSummary & { staff: StaffMember | null };
 
 const ALL_TABS: Tab[] = [
-  "fungsi",
   "project",
   "kegiatan",
   "lapor_wa",
@@ -370,7 +372,7 @@ export function DepartmentKpiWorkspace({
   const [tab, setTab] = useState<Tab>(() => {
     const fromUrl = parseTab(searchParams.get("tab"), staffLimited);
     if (fromUrl) return fromUrl;
-    return staffLimited ? "project" : "fungsi";
+    return "project";
   });
   const [activityFreq, setActivityFreq] = useState<KpiActivityFrequency>(() =>
     parseActivityFreq(searchParams.get("freq")),
@@ -1938,6 +1940,53 @@ export function DepartmentKpiWorkspace({
     router.refresh();
   }
 
+  async function saveDailyReport(
+    detail: DailyReportDetail,
+    assigneeStaffId: string | null,
+  ) {
+    setSaving(true);
+    setError(null);
+    const nama = detail.nama.trim();
+    const title = nama
+      ? `${reportTitle(detail.kind)} — ${nama}`
+      : reportTitle(detail.kind);
+    const res = await fetch("/api/kpi/activities", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: editingActivity?.id,
+        title,
+        departmentId: deptId,
+        description: summarizeDailyReport(detail),
+        status: "done",
+        frequency: "daily",
+        assigneeStaffId:
+          assigneeStaffId ||
+          editingActivity?.assigneeStaffId ||
+          sessionUser?.staffId ||
+          null,
+        activityDate: detail.tanggal || null,
+        detail,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    setSaving(false);
+    if (!res.ok) {
+      setError(data.error || "Gagal simpan laporan");
+      return;
+    }
+    const activity = data.activity as KpiActivity;
+    if (editingActivity) {
+      setActivities((prev) =>
+        prev.map((item) => (item.id === activity.id ? activity : item)),
+      );
+      setEditingActivity(null);
+    } else {
+      setActivities((prev) => [activity, ...prev]);
+    }
+    router.refresh();
+  }
+
   function startEditAssessment(a: KpiAssessment) {
     setError(null);
     setAssessMessage(null);
@@ -2090,7 +2139,6 @@ export function DepartmentKpiWorkspace({
         { id: "lapor_wa", label: "Lapor WhatsApp" },
       ]
     : [
-        { id: "fungsi", label: "Fungsi KPI" },
         { id: "project", label: "Project / Rencana Kerja" },
         { id: "kegiatan", label: "Kegiatan" },
         { id: "lapor_wa", label: "Lapor WhatsApp" },
@@ -2136,6 +2184,18 @@ export function DepartmentKpiWorkspace({
               >
                 {weightTotal.toFixed(weightTotal % 1 ? 1 : 0)}%
               </strong>
+              {sessionUser?.role === "admin" || sessionUser?.role === "it_staff" ? (
+                <>
+                  {" "}
+                  ·{" "}
+                  <Link
+                    href={`/master/kpi-functions?departmentId=${encodeURIComponent(deptId)}`}
+                    className="font-medium text-brand hover:underline"
+                  >
+                    Kelola di Master Fungsi KPI
+                  </Link>
+                </>
+              ) : null}
             </p>
           </div>
         ) : (
@@ -2183,83 +2243,6 @@ export function DepartmentKpiWorkspace({
 
         {error ? (
           <p className="px-4 pt-3 text-sm text-danger">{error}</p>
-        ) : null}
-
-        {tab === "fungsi" ? (
-          <div className="overflow-x-auto">
-            <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3">
-              <p className="text-xs text-ink-muted">
-                Aturan skor {deptPrintLabel}
-              </p>
-              <button
-                type="button"
-                onClick={() => openRuleView(null)}
-                className="rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs font-medium hover:border-brand hover:text-brand"
-              >
-                Lihat aturan skor departemen
-              </button>
-            </div>
-            <table className="w-full min-w-[480px] text-left text-sm">
-              <thead>
-                <tr className="border-b border-line bg-bg-elevated/70 text-xs text-ink-muted uppercase">
-                  <th className="px-4 py-2.5 font-medium">Fungsi</th>
-                  <th className="w-24 px-4 py-2.5 font-medium">Bobot</th>
-                  <th className="px-4 py-2.5 font-medium">Fokus standar</th>
-                  <th className="px-4 py-2.5 font-medium">Aturan</th>
-                </tr>
-              </thead>
-              <tbody>
-                {groupKpiFunctions(functions, majuGroups).map(({ group, items }) => (
-                  <Fragment key={group.code}>
-                    <tr className="border-b border-line bg-bg-elevated/80">
-                      <td className="px-4 py-2.5 font-semibold">
-                        {group.code} — {group.name}
-                        <span className="ml-2 font-normal text-ink-muted">
-                          {group.subtitle}
-                        </span>
-                      </td>
-                      <td className="px-4 py-2.5">
-                        <span className="rounded-md bg-brand px-2 py-0.5 text-xs font-semibold text-white">
-                          {group.weightPercent}%
-                        </span>
-                      </td>
-                      <td className="px-4 py-2.5 text-xs text-ink-muted">
-                        {items.length === 0
-                          ? "Belum ada fungsi di grup ini"
-                          : `${items.length} fungsi`}
-                      </td>
-                      <td />
-                    </tr>
-                    {items.map((f) => (
-                      <tr key={f.id} className="border-b border-line">
-                        <td className="px-4 py-3 pl-8 font-medium">{f.name}</td>
-                        <td className="px-4 py-3">
-                          <span className="rounded-md bg-brand-soft px-2 py-0.5 text-xs font-semibold text-brand-deep">
-                            {f.weightPercent}%
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 text-ink-muted">{f.focus}</td>
-                        <td className="px-4 py-3">
-                          <button
-                            type="button"
-                            onClick={() => openRuleView(f.id)}
-                            className="rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-medium hover:border-brand hover:text-brand"
-                          >
-                            Lihat aturan
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </Fragment>
-                ))}
-              </tbody>
-            </table>
-            {functions.length === 0 ? (
-              <p className="px-4 py-8 text-center text-sm text-ink-muted">
-                Belum ada fungsi. Isi lewat Master Fungsi KPI.
-              </p>
-            ) : null}
-          </div>
         ) : null}
 
         {tab === "project" ? (
@@ -2655,9 +2638,9 @@ export function DepartmentKpiWorkspace({
                 <div>
                   <p className="text-sm font-medium">Unggah dari Excel atau Word</p>
                   <p className="mt-1 max-w-xl text-[11px] text-ink-muted">
-                    Laporan marketing dan sales diunggah dari file Excel atau Word.
-                    Isian kegiatan di bawah sama seperti departemen lain. Kegiatan
-                    masuk ke daftar {ACTIVITY_FREQUENCY[activityFreq].toLowerCase()}.
+                    {currentDept?.code === "MKT" && activityFreq === "daily"
+                      ? "Marketing bisa mengisi form laporan harian, atau mengunggah file Excel/Word yang sama. File masuk ke daftar harian."
+                      : `File Excel atau Word masuk ke daftar ${ACTIVITY_FREQUENCY[activityFreq].toLowerCase()}.`}
                   </p>
                 </div>
                 <a
@@ -2749,6 +2732,25 @@ export function DepartmentKpiWorkspace({
             </div>
 
             <div className="grid gap-4 print:hidden lg:grid-cols-[1fr_1.1fr]">
+            {currentDept?.code === "MKT" &&
+            activityFreq === "daily" &&
+            (!editingActivity || editingActivity.detail) ? (
+              <DailyReportForm
+                key={editingActivity?.id ?? "new-mkt-report"}
+                kinds={["sales", "marketing"]}
+                staff={deptStaff}
+                initial={editingActivity?.detail ?? null}
+                saving={saving}
+                showCancel={Boolean(editingActivity)}
+                onCancel={() => {
+                  setEditingActivity(null);
+                  setError(null);
+                }}
+                onSubmit={(detail, assigneeStaffId) =>
+                  void saveDailyReport(detail, assigneeStaffId)
+                }
+              />
+            ) : (
             <form
               key={`${editingActivity?.id ?? "new-activity"}-${activityFreq}-${deptId}`}
               onSubmit={saveActivity}
@@ -2976,6 +2978,7 @@ export function DepartmentKpiWorkspace({
                 ) : null}
               </div>
             </form>
+            )}
             <div className="space-y-2">
               <div className="flex flex-wrap items-center gap-1">
                 {PROGRESS_FILTERS.map((f) => {
@@ -4066,7 +4069,9 @@ export function DepartmentKpiWorkspace({
             <p className="text-sm text-ink-muted">
               Skor = rata-rata 4 komponen (masing-masing 25%): kehadiran,
               keterlambatan (target 0 kali), laporan kerja harian (target
-              100%), dan pelanggaran aturan. Laporan harian dihitung dari Lapor
+              100%), dan pelanggaran aturan. Jam masuk, batas telat, dan jam
+              pulang mengikuti Master Jadwal Kerja per departemen. Laporan
+              harian dihitung dari Lapor
               WhatsApp: satu laporan per tanggal pada periode{" "}
               <strong>21 s/d 20</strong>, kecuali hari libur. Tingkat
               pelanggaran diisi di Master Absensi.

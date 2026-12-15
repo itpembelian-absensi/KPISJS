@@ -19,6 +19,8 @@ import type {
 const fieldClass =
   "w-full rounded-xl border border-line bg-bg-elevated px-3 py-2 text-sm";
 
+type ReportSheet = "identitas" | "ringkasan" | "detail" | "deal" | "rencana";
+
 function Field({
   label,
   children,
@@ -54,6 +56,7 @@ export function DailyReportForm({
   const starting =
     initial && kinds.includes(initial.kind) ? initial.kind : kinds[0];
   const [kind, setKind] = useState<DailyReportKind>(starting);
+  const [sheet, setSheet] = useState<ReportSheet>("identitas");
   const [detail, setDetail] = useState<DailyReportDetail>(() =>
     initial && initial.kind === starting
       ? { ...emptyDailyReport(starting), ...initial }
@@ -62,6 +65,7 @@ export function DailyReportForm({
 
   function switchKind(next: DailyReportKind) {
     setKind(next);
+    setSheet("identitas");
     setDetail((prev) => ({
       ...emptyDailyReport(next),
       nama: prev.nama,
@@ -83,6 +87,13 @@ export function DailyReportForm({
   }
 
   const sales = kind === "sales";
+  const sheets: Array<{ id: ReportSheet; label: string }> = [
+    { id: "identitas", label: "Identitas" },
+    { id: "ringkasan", label: "A. Ringkasan" },
+    { id: "detail", label: sales ? "B. Kunjungan" : "B. Komunikasi" },
+    { id: "deal", label: "C. Deal / PO" },
+    { id: "rencana", label: "D. Rencana" },
+  ];
 
   return (
     <form onSubmit={save} className="space-y-4">
@@ -115,6 +126,22 @@ export function DailyReportForm({
         </div>
       ) : null}
 
+      <div className="flex flex-wrap gap-1 rounded-xl bg-bg-elevated p-1">
+        {sheets.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => setSheet(item.id)}
+            className={`rounded-lg px-2.5 py-1.5 text-xs font-medium ${
+              sheet === item.id ? "bg-brand text-white" : "text-ink-muted"
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      {sheet === "identitas" ? (
       <div className="grid gap-2 sm:grid-cols-2">
         <Field label={sales ? "Nama sales" : "Nama staff"}>
           <input
@@ -213,7 +240,9 @@ export function DailyReportForm({
           </>
         )}
       </div>
+      ) : null}
 
+      {sheet === "ringkasan" ? (
       <section className="space-y-2">
         <h4 className="text-sm font-semibold">A. Ringkasan aktivitas hari ini</h4>
         {sales ? (
@@ -254,19 +283,24 @@ export function DailyReportForm({
           </div>
         )}
       </section>
+      ) : null}
 
-      {sales ? (
-        <VisitList
-          rows={detail.visits}
-          onChange={(visits) => patch({ visits })}
-        />
-      ) : (
-        <ContactList
-          rows={detail.contacts}
-          onChange={(contacts) => patch({ contacts })}
-        />
-      )}
+      {sheet === "detail" ? (
+        sales ? (
+          <VisitList
+            rows={detail.visits}
+            onChange={(visits) => patch({ visits })}
+          />
+        ) : (
+          <ContactList
+            rows={detail.contacts}
+            onChange={(contacts) => patch({ contacts })}
+          />
+        )
+      ) : null}
 
+      {sheet === "deal" ? (
+      <>
       <DealList rows={detail.deals} onChange={(deals) => patch({ deals })} />
 
       <div className="grid gap-2 sm:grid-cols-2">
@@ -283,7 +317,10 @@ export function DailyReportForm({
           <input value={detail.omsetKurangBulan} onChange={(e) => patch({ omsetKurangBulan: e.target.value })} className={fieldClass} />
         </Field>
       </div>
+      </>
+      ) : null}
 
+      {sheet === "rencana" ? (
       <section className="space-y-2">
         <h4 className="text-sm font-semibold">D. Rencana besok</h4>
         {sales
@@ -333,6 +370,15 @@ export function DailyReportForm({
                   </Field>
                 </div>
               ))}
+              <button
+                type="button"
+                onClick={() =>
+                  patch({ followUps: [...detail.followUps, { priority: "", reason: "" }] })
+                }
+                className="text-xs font-medium text-brand"
+              >
+                Tambah baris follow-up
+              </button>
               <p className="pt-1 text-xs text-ink-muted">Prospek baru yang akan dihubungi</p>
               {detail.prospects.map((item, index) => (
                 <div key={index} className="grid gap-2 sm:grid-cols-3">
@@ -359,9 +405,21 @@ export function DailyReportForm({
                   </Field>
                 </div>
               ))}
+              <button
+                type="button"
+                onClick={() =>
+                  patch({
+                    prospects: [...detail.prospects, { name: "", source: "", plan: "" }],
+                  })
+                }
+                className="text-xs font-medium text-brand"
+              >
+                Tambah baris prospek
+              </button>
             </>
           )}
       </section>
+      ) : null}
 
       <p className="text-[11px] text-ink-muted">
         Penilaian KPI harian dihitung otomatis oleh sistem, tidak diisi di form ini.

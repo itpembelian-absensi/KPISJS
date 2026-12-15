@@ -87,7 +87,7 @@ export default async function DepartmentKpiPage() {
         <p className="mt-2 max-w-3xl text-sm text-ink-muted">
           {staffLimited
             ? "Input project dan kegiatan untuk departemen Anda."
-            : "Kerangka fungsi, project, kegiatan, penilaian, dan kedisiplinan (absensi/lembur dari Excel) sesuai standar masing-masing departemen."}
+            : "Project, kegiatan, penilaian, dan kedisiplinan (absensi/lembur dari Excel) sesuai standar masing-masing departemen. Fungsi KPI dikelola di Master Data."}
         </p>
       </div>
 
