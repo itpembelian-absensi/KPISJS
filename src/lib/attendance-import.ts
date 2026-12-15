@@ -16,6 +16,7 @@ export type ExcelAttendanceRow = {
   earlyLeaveMinutes: number;
   overtimeMinutes: number;
   status: AttendanceStatus;
+  absenceCode: string;
   fullName?: string;
   position?: string;
   jobLevel?: string;
@@ -87,6 +88,14 @@ function timeToMinutes(value: unknown): number | null {
   const m = t.match(/^(\d{1,2}):(\d{2})$/);
   if (!m) return null;
   return Number(m[1]) * 60 + Number(m[2]);
+}
+
+function statusForAbsenceCode(code: string): AttendanceStatus | null {
+  const key = code.trim().toLowerCase();
+  if (!key || key === "h" || /hadir|present/.test(key)) return null;
+  if (key === "s" || /sakit|sick|skt/.test(key)) return "sick";
+  if (key === "a" || /alpha|alpa|absen|tidak hadir/.test(key)) return "absent";
+  return "leave";
 }
 
 function mapStatus(value: unknown): AttendanceStatus {
@@ -163,6 +172,8 @@ function parseExportAttendanceRow(
   const shift = clean(pick(row, ["Shift", "Shift Label", "Shift Code"])).toLowerCase();
   const attendanceCode = clean(pick(row, ["Attendance Code"]));
   const timeOffCode = clean(pick(row, ["Time Off Code"]));
+  const absenceCode = timeOffCode || (/^h$/i.test(attendanceCode) ? "" : attendanceCode);
+  const codedStatus = statusForAbsenceCode(absenceCode);
 
   const clockIn = normalizeTime(pick(row, ["Check In", "Jam Masuk", "Clock In"]));
   const clockOut = normalizeTime(
@@ -181,18 +192,14 @@ function parseExportAttendanceRow(
 
   // Status
   let status: AttendanceStatus = "present";
-  if (
+  if (codedStatus) {
+    status = codedStatus;
+  } else if (
     /dayoff|national holiday|holiday|libur/.test(shift) ||
     (sinM === 0 && soutM === 0 && !cin)
   ) {
     status = "holiday";
-  } else if (timeOffCode) {
-    // IDT/DLK dll — cuti/izin
-    if (/sakit|sick|skt/i.test(timeOffCode)) status = "sick";
-    else status = "leave";
-  } else if (cin) {
-    status = "present";
-  } else if (/^h$/i.test(attendanceCode)) {
+  } else if (cin || /^h$/i.test(attendanceCode)) {
     status = "present";
   } else {
     status = "absent";
@@ -242,6 +249,7 @@ function parseExportAttendanceRow(
     earlyLeaveMinutes,
     overtimeMinutes: Math.max(0, overtimeMinutes),
     status,
+    absenceCode: codedStatus ? absenceCode : "",
     ...pickStaffProfile(row),
   };
 }
@@ -264,9 +272,11 @@ function parseSimpleRow(row: Record<string, unknown>): ExcelAttendanceRow | null
   );
   if (!employeeCode || !workDate) return null;
 
-  const hasExplicitStatus = Boolean(
-    clean(pick(row, ["Status", "Ket", "Keterangan", "Absence Type"])),
+  const note = clean(
+    pick(row, ["Status", "Ket", "Keterangan", "Absence Type", "Time Off Code"]),
   );
+  const codedStatus = statusForAbsenceCode(note);
+  const hasExplicitStatus = Boolean(note);
 
   const clockIn = normalizeTime(
     pick(row, ["Jam Masuk", "Masuk", "Clock In", "Check In", "In"]),
@@ -302,11 +312,13 @@ function parseSimpleRow(row: Record<string, unknown>): ExcelAttendanceRow | null
     ),
   );
 
-  let status = hasExplicitStatus
-    ? mapStatus(pick(row, ["Status", "Ket", "Keterangan", "Absence Type"]))
-    : clockIn
-      ? "present"
-      : "absent";
+  let status = codedStatus
+    ? codedStatus
+    : hasExplicitStatus
+      ? mapStatus(note)
+      : clockIn
+        ? "present"
+        : "absent";
 
   return {
     employeeCode,
@@ -317,6 +329,7 @@ function parseSimpleRow(row: Record<string, unknown>): ExcelAttendanceRow | null
     earlyLeaveMinutes,
     overtimeMinutes,
     status,
+    absenceCode: codedStatus ? note : "",
     ...pickStaffProfile(row),
   };
 }

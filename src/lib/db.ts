@@ -1219,6 +1219,15 @@ function createSchema(db: Database.Database) {
     );
   }
 
+  const attendanceRecordCols = db
+    .prepare("PRAGMA table_info(attendance_records)")
+    .all() as Array<{ name: string }>;
+  if (!attendanceRecordCols.some((column) => column.name === "absence_code")) {
+    db.exec(
+      "ALTER TABLE attendance_records ADD COLUMN absence_code TEXT NOT NULL DEFAULT ''",
+    );
+  }
+
   db.exec(`
     CREATE TABLE IF NOT EXISTS fleet_reports (
       id TEXT PRIMARY KEY,

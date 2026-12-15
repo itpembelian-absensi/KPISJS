@@ -1,18 +1,22 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  disciplinePeriodFromDate,
   formatDisciplinePeriodLabel,
+  formatIsoDateId,
   type DisciplineDeleteUnit,
 } from "@/lib/discipline-period";
 import {
+  todayIsoJakarta,
   VIOLATION_LEVELS,
   type ViolationLevel,
 } from "@/lib/discipline-score";
 import type {
   AttendancePeriodSummary,
+  AttendanceRecord,
   Department,
   StaffMember,
 } from "@/lib/types";
@@ -44,7 +48,9 @@ export function AttendanceMaster({
   const [periodList, setPeriodList] = useState(periods);
   const [deptFilter, setDeptFilter] = useState("all");
   const [staffFilter, setStaffFilter] = useState("all");
-  const [periodFilter, setPeriodFilter] = useState(periods[0] ?? "all");
+  const [periodFilter, setPeriodFilter] = useState(() =>
+    disciplinePeriodFromDate(todayIsoJakarta()),
+  );
   const [sortKey, setSortKey] = useState<SortKey>("name");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [importing, setImporting] = useState(false);
@@ -54,6 +60,10 @@ export function AttendanceMaster({
   );
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [openClockId, setOpenClockId] = useState<string | null>(null);
+  const [clockRows, setClockRows] = useState<
+    Record<string, AttendanceRecord[] | "loading">
+  >({});
 
   const staffOptions = useMemo(() => {
     const visibleIds = new Set(summaries.map((row) => row.staffId));
@@ -107,6 +117,37 @@ export function AttendanceMaster({
     filtered.length === 0
       ? null
       : filtered.reduce((sum, s) => sum + s.disciplineScore, 0) / filtered.length;
+
+  async function toggleClocks(row: SummaryRow) {
+    if (openClockId === row.id) {
+      setOpenClockId(null);
+      return;
+    }
+    setOpenClockId(row.id);
+    if (clockRows[row.id] && clockRows[row.id] !== "loading") return;
+    setClockRows((prev) => ({ ...prev, [row.id]: "loading" }));
+    const params = new URLSearchParams({
+      staffId: row.staffId,
+      period: row.periodLabel,
+    });
+    const res = await fetch(`/api/master/attendance/records?${params}`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setError(data.error || "Gagal memuat jam masuk dan pulang");
+      setClockRows((prev) => {
+        const next = { ...prev };
+        delete next[row.id];
+        return next;
+      });
+      setOpenClockId(null);
+      return;
+    }
+    const records = (data.records || []) as AttendanceRecord[];
+    setClockRows((prev) => ({
+      ...prev,
+      [row.id]: [...records].sort((a, b) => a.workDate.localeCompare(b.workDate)),
+    }));
+  }
 
   function toggleSort(key: SortKey) {
     if (sortKey === key) {
@@ -183,7 +224,7 @@ export function AttendanceMaster({
         : "";
     const unknown =
       result.unknownCodes && result.unknownCodes.length
-        ? ` · NIK tanpa nama (tidak dibuat): ${result.unknownCodes.join(", ")}`
+        ? ` · tidak di Master Staf (dilewati): ${result.unknownCodes.join(", ")}`
         : "";
     setMessage(
       `Impor OK: ${result.totalRows} baris · ${result.imported} baru · ${result.updated} update · ${result.skipped} dilewati · ${result.staffCount} staf${created}${unknown}`,
@@ -312,8 +353,9 @@ export function AttendanceMaster({
           <strong>template.xlsx</strong> — sheet Export Attendance) dan template
           sederhana. Kolom utama: <strong>Employee ID / NIK</strong>,{" "}
           <strong>Date / Tanggal</strong>, Check In/Out, Schedule In/Out,
-          Shift, Attendance Code, Time Off Code, Overtime. Karyawan baru di
-          file (Employee ID + nama) otomatis ditambahkan ke Master Staf.
+          Shift, Attendance Code, Time Off Code, Overtime. Hanya karyawan yang
+          sudah ada di Master Staf yang diimpor. NIK yang tidak dikenal
+          dilewati.
         </p>
         <div className="flex flex-wrap gap-2">
           <a
@@ -507,7 +549,8 @@ export function AttendanceMaster({
               </thead>
               <tbody>
                 {filtered.map((s) => (
-                  <tr key={s.id} className="border-b border-line">
+                  <Fragment key={s.id}>
+                  <tr className="border-b border-line">
                     <td className="px-4 py-3">
                       <p className="font-medium">{s.staff?.name ?? "—"}</p>
                       <p className="text-xs text-ink-muted">
@@ -557,33 +600,124 @@ export function AttendanceMaster({
                       </span>
                     </td>
                     <td className="px-4 py-3">
-                      <button
-                        type="button"
-                        disabled={deleting || importing}
-                        onClick={() =>
-                          void deleteDiscipline({
-                            scope: "staff",
-                            staffId: s.staffId,
-                            unit: "period",
-                            anchor: s.periodLabel,
-                            who: s.staff
-                              ? `${s.staff.name} (${s.staff.employeeCode})`
-                              : "staf ini",
-                            label: `periode disiplin ${formatDisciplinePeriodLabel(s.periodLabel)}`,
-                          })
-                        }
-                        className="rounded-lg border border-danger/30 px-2.5 py-1.5 text-xs text-danger hover:bg-danger/5 disabled:opacity-60"
-                      >
-                        Hapus periode
-                      </button>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void toggleClocks(s)}
+                          className="rounded-lg border border-line px-2.5 py-1.5 text-xs font-medium hover:bg-bg-elevated"
+                        >
+                          {openClockId === s.id ? "Tutup jam" : "Jam masuk/pulang"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deleting || importing}
+                          onClick={() =>
+                            void deleteDiscipline({
+                              scope: "staff",
+                              staffId: s.staffId,
+                              unit: "period",
+                              anchor: s.periodLabel,
+                              who: s.staff
+                                ? `${s.staff.name} (${s.staff.employeeCode})`
+                                : "staf ini",
+                              label: `periode disiplin ${formatDisciplinePeriodLabel(s.periodLabel)}`,
+                            })
+                          }
+                          className="rounded-lg border border-danger/30 px-2.5 py-1.5 text-xs text-danger hover:bg-danger/5 disabled:opacity-60"
+                        >
+                          Hapus periode
+                        </button>
+                      </div>
                     </td>
                   </tr>
+                  {openClockId === s.id ? (
+                    <tr className="border-b border-line bg-bg-elevated/40">
+                      <td colSpan={9} className="px-4 py-3">
+                        <ClockTable rows={clockRows[s.id]} />
+                      </td>
+                    </tr>
+                  ) : null}
+                  </Fragment>
                 ))}
               </tbody>
             </table>
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+const STATUS_LABEL: Record<string, string> = {
+  present: "Hadir",
+  absent: "Absen",
+  sick: "Sakit",
+  leave: "Cuti",
+  holiday: "Libur",
+  other: "Lainnya",
+};
+
+function attendanceDayLabel(code: string, status: string): string {
+  const key = code.trim().toLowerCase();
+  if (key === "i" || key === "ijin" || key === "izin") return "Ijin";
+  if (key === "ct" || key === "cuti") return "Cuti";
+  if (key === "s" || key === "sakit" || key === "skt") return "Sakit";
+  if (key === "idt") return "IDT";
+  if (key === "dlk") return "DLK";
+  if (code.trim()) return code.trim();
+  return STATUS_LABEL[status] || status;
+}
+
+function clockLabel(value: string | null) {
+  if (!value) return "—";
+  const match = value.match(/(\d{1,2}):(\d{2})/);
+  if (!match) return value;
+  return `${match[1].padStart(2, "0")}:${match[2]}`;
+}
+
+function ClockTable({ rows }: { rows: AttendanceRecord[] | "loading" | undefined }) {
+  if (!rows || rows === "loading") {
+    return <p className="text-sm text-ink-muted">Memuat jam masuk dan pulang...</p>;
+  }
+  if (rows.length === 0) {
+    return (
+      <p className="text-sm text-ink-muted">
+        Tidak ada baris harian pada periode ini.
+      </p>
+    );
+  }
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[640px] text-left text-xs">
+        <thead>
+          <tr className="text-ink-muted uppercase">
+            <th className="px-2 py-1.5 font-medium">Tanggal</th>
+            <th className="px-2 py-1.5 font-medium">Absen masuk</th>
+            <th className="px-2 py-1.5 font-medium">Absen pulang</th>
+            <th className="px-2 py-1.5 font-medium">Status</th>
+            <th className="px-2 py-1.5 font-medium">Telat</th>
+            <th className="px-2 py-1.5 font-medium">Lembur</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.id} className="border-t border-line">
+              <td className="px-2 py-1.5">{formatIsoDateId(row.workDate)}</td>
+              <td className="px-2 py-1.5 font-medium">{clockLabel(row.clockIn)}</td>
+              <td className="px-2 py-1.5 font-medium">{clockLabel(row.clockOut)}</td>
+              <td className="px-2 py-1.5">
+                {attendanceDayLabel(row.absenceCode, row.status)}
+              </td>
+              <td className="px-2 py-1.5">
+                {row.lateMinutes > 0 ? `${row.lateMinutes} mnt` : "—"}
+              </td>
+              <td className="px-2 py-1.5">
+                {row.overtimeMinutes > 0 ? `${row.overtimeMinutes} mnt` : "—"}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

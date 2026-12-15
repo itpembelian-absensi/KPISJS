@@ -32,7 +32,6 @@ import {
 import { upsertKpiAssessment } from "./kpi-ops";
 import {
   ensureDepartmentKpiTemplates,
-  ensureStaffFromAttendanceImport,
   listStaff,
 } from "./store";
 import type {
@@ -62,6 +61,7 @@ type RecordRow = {
   early_leave_minutes: number;
   overtime_minutes: number;
   status: string;
+  absence_code?: string | null;
   source_file: string;
   imported_at: string;
 };
@@ -93,6 +93,7 @@ function mapRecord(row: RecordRow): AttendanceRecord {
     earlyLeaveMinutes: Number(row.early_leave_minutes) || 0,
     overtimeMinutes: Number(row.overtime_minutes) || 0,
     status: row.status as AttendanceStatus,
+    absenceCode: row.absence_code || "",
     sourceFile: row.source_file,
     importedAt: row.imported_at,
   };
@@ -809,6 +810,8 @@ function importRows(
   const db = getDb();
   ensureDisciplineKpiFunctions();
 
+  removeAttendanceWithoutStaff();
+
   const staffByCode = new Map(
     listStaff().map((s) => [s.employeeCode.toLowerCase(), s] as const),
   );
@@ -817,32 +820,13 @@ function importRows(
   let updated = 0;
   let skipped = 0;
   const unknownCodes = new Set<string>();
-  const createdStaff: Array<{ employeeCode: string; name: string }> = [];
   const staffIds = new Set<string>();
   const periods = new Set<string>();
   const now = new Date().toISOString();
 
   const tx = db.transaction(() => {
     for (const row of rows) {
-      const codeKey = row.employeeCode.toLowerCase();
-      let staff = staffByCode.get(codeKey);
-      if (!staff && row.fullName) {
-        const ensured = ensureStaffFromAttendanceImport({
-          employeeCode: row.employeeCode,
-          name: row.fullName,
-          position: row.position,
-          jobLevel: row.jobLevel,
-          organization: row.organization,
-        });
-        staff = ensured.staff;
-        staffByCode.set(codeKey, staff);
-        if (ensured.created) {
-          createdStaff.push({
-            employeeCode: staff.employeeCode,
-            name: staff.name,
-          });
-        }
-      }
+      const staff = staffByCode.get(row.employeeCode.toLowerCase());
       if (!staff) {
         skipped += 1;
         unknownCodes.add(row.employeeCode);
@@ -861,7 +845,7 @@ function importRows(
           `UPDATE attendance_records SET
             clock_in = ?, clock_out = ?, late_minutes = ?,
             early_leave_minutes = ?, overtime_minutes = ?,
-            status = ?, source_file = ?, imported_at = ?
+            status = ?, absence_code = ?, source_file = ?, imported_at = ?
            WHERE id = ?`,
         ).run(
           row.clockIn,
@@ -870,6 +854,7 @@ function importRows(
           row.earlyLeaveMinutes,
           row.overtimeMinutes,
           row.status,
+          row.absenceCode || "",
           sourceFile,
           now,
           existing.id,
@@ -879,8 +864,9 @@ function importRows(
         db.prepare(
           `INSERT INTO attendance_records
             (id, staff_id, work_date, clock_in, clock_out, late_minutes,
-             early_leave_minutes, overtime_minutes, status, source_file, imported_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             early_leave_minutes, overtime_minutes, status, absence_code,
+             source_file, imported_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ).run(
           randomUUID(),
           staff.id,
@@ -891,6 +877,7 @@ function importRows(
           row.earlyLeaveMinutes,
           row.overtimeMinutes,
           row.status,
+          row.absenceCode || "",
           sourceFile,
           now,
         );
@@ -901,7 +888,6 @@ function importRows(
       periods.add(periodFromDate(row.workDate));
     }
 
-    if (createdStaff.length) ensureDisciplineKpiFunctions();
     rebuildPeriodSummaries([...staffIds], [...periods], assessedByName);
   });
   tx();
@@ -914,9 +900,27 @@ function importRows(
     unknownCodes: [...unknownCodes].slice(0, 20),
     periods: [...periods].sort(),
     staffCount: staffIds.size,
-    staffCreated: createdStaff.length,
-    createdStaff: createdStaff.slice(0, 20),
+    staffCreated: 0,
+    createdStaff: [] as Array<{ employeeCode: string; name: string }>,
   };
+}
+
+/** Absensi, ringkasan, dan skor milik staf yang sudah tidak ada di master. */
+export function removeAttendanceWithoutStaff(): {
+  records: number;
+  summaries: number;
+} {
+  const db = getDb();
+  const missing = `staff_id NOT IN (SELECT id FROM staff)`;
+  const records = db
+    .prepare(`DELETE FROM attendance_records WHERE ${missing}`)
+    .run().changes;
+  const summaries = db
+    .prepare(`DELETE FROM attendance_period_summaries WHERE ${missing}`)
+    .run().changes;
+  db.prepare(`DELETE FROM kpi_indicator_actuals WHERE ${missing}`).run();
+  db.prepare(`DELETE FROM kpi_assessments WHERE ${missing}`).run();
+  return { records, summaries };
 }
 
 export function importAttendanceFromExcel(
@@ -1106,6 +1110,7 @@ export function listAttendanceSummaries(filters?: {
   periodLabel?: string;
 }): Array<AttendancePeriodSummary & { staff: StaffMember | null }> {
   listStaff(); // ensure db
+  removeAttendanceWithoutStaff();
   ensureDisciplinePeriodMode();
   ensureDisciplineScoreIndicators();
   let sql = "SELECT * FROM attendance_period_summaries";

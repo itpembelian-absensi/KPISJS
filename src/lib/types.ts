@@ -479,6 +479,8 @@ export interface AttendanceRecord {
   earlyLeaveMinutes: number;
   overtimeMinutes: number;
   status: AttendanceStatus;
+  /** Kode asli dari Excel: IDT, I, CT, S, DLK, dan lain-lain. */
+  absenceCode: string;
   sourceFile: string;
   importedAt: string;
 }
