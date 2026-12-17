@@ -562,6 +562,12 @@ export const NAV_ENTRIES: NavEntry[] = [
           hint: "Pilihan jenis data Perubahan Data Orlansoft",
           roles: ["admin", "it_staff"],
         },
+        {
+          href: "/master/sales",
+          label: "Master Sales",
+          hint: "Nama sales untuk data customer",
+          roles: ["admin", "it_staff"],
+        },
       ],
     },
   },

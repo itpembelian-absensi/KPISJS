@@ -700,8 +700,17 @@ function createSchema(db: Database.Database) {
   const customerCols = db
     .prepare("PRAGMA table_info(customers)")
     .all() as Array<{ name: string }>;
-  if (!customerCols.some((column) => column.name === "ktp")) {
-    db.exec("ALTER TABLE customers ADD COLUMN ktp TEXT NOT NULL DEFAULT ''");
+  const customerNames = new Set(customerCols.map((column) => column.name));
+  const customerAlters: Array<[string, string]> = [
+    ["ktp", "TEXT NOT NULL DEFAULT ''"],
+    ["sales_name", "TEXT NOT NULL DEFAULT ''"],
+    ["bank_account", "TEXT NOT NULL DEFAULT ''"],
+    ["bank_name", "TEXT NOT NULL DEFAULT ''"],
+  ];
+  for (const [column, definition] of customerAlters) {
+    if (!customerNames.has(column)) {
+      db.exec(`ALTER TABLE customers ADD COLUMN ${column} ${definition}`);
+    }
   }
 
   // Migrasi foto kegiatan (JSON array URL) + frekuensi
@@ -1081,6 +1090,20 @@ function createSchema(db: Database.Database) {
 
     CREATE INDEX IF NOT EXISTS idx_asset_categories_order
       ON asset_categories(sort_order, name);
+  `);
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS sales (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_sales_order
+      ON sales(sort_order, name);
   `);
 
   db.exec(`

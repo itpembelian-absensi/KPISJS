@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { listAssetCategories } from "@/lib/asset-category-ops";
+import { listSales } from "@/lib/sales-ops";
 import { allocatePerubahanNumber, listJenisData } from "@/lib/jenis-data-ops";
 import {
   canAccessMenu,
@@ -49,6 +50,16 @@ export async function POST(req: NextRequest) {
     if (!names.includes(parsed.payload.kategoriAsset)) {
       return NextResponse.json(
         { error: "Kategori tidak ada di master kategori aset" },
+        { status: 400 },
+      );
+    }
+  }
+
+  if (parsed.payload.namaSales) {
+    const names = listSales(true).map((item) => item.name);
+    if (!names.includes(parsed.payload.namaSales)) {
+      return NextResponse.json(
+        { error: "Nama sales tidak ada di master sales" },
         { status: 400 },
       );
     }

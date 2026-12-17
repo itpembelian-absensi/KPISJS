@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { CustomerCodeStartForm } from "@/components/pengajuan/CustomerCodeStartForm";
+import { CustomerMasterList } from "@/components/pengajuan/CustomerMasterList";
 import { CustomerSheets } from "@/components/pengajuan/CustomerSheets";
 import { PengajuanExportActions } from "@/components/pengajuan/PengajuanExportActions";
 import { PengajuanList } from "@/components/pengajuan/PengajuanList";
@@ -8,6 +9,7 @@ import { canSeePengajuanItem } from "@/lib/pengajuan-approval-view";
 import {
   customerCodesBySubmission,
   getCustomerCodeStart,
+  listCustomers,
 } from "@/lib/customer-ops";
 import { getPengajuanType } from "@/lib/pengajuan";
 import { listPengajuan } from "@/lib/pengajuan-ops";
@@ -34,15 +36,32 @@ export default async function PengajuanTypePage({
   if (!def) notFound();
 
   const customerSheet =
-    jenis !== "customer" ? null : sheet === "ubah" ? "ubah" : "tambah";
+    jenis !== "customer"
+      ? null
+      : sheet === "ubah"
+        ? "ubah"
+        : sheet === "data"
+          ? "data"
+          : "tambah";
   const viewDef =
     customerSheet === "ubah" ? getPengajuanType("customer_ubah") : def;
   if (!viewDef) notFound();
 
   const user = await requireMenu(def.href);
-  const items = listPengajuan(viewDef.type).filter((item) =>
-    canSeePengajuanItem(user, item),
-  );
+  const canEditCustomer = user.role === "admin";
+  if (customerSheet === "data" && !canEditCustomer) {
+    redirect("/pengajuan/customer");
+  }
+  const items =
+    customerSheet === "data"
+      ? []
+      : listPengajuan(viewDef.type).filter((item) =>
+          canSeePengajuanItem(user, item),
+        );
+  const customers =
+    customerSheet === "data"
+      ? listCustomers().slice().sort((a, b) => a.code.localeCompare(b.code, "id"))
+      : [];
 
   return (
     <div className="space-y-5">
@@ -55,10 +74,15 @@ export default async function PengajuanTypePage({
             Pengajuan
           </p>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">
-            {viewDef.label}
+            {customerSheet === "data" ? "Data Customer" : viewDef.label}
           </h1>
-          <p className="mt-2 max-w-2xl text-sm text-ink-muted">{viewDef.intro}</p>
+          <p className="mt-2 max-w-2xl text-sm text-ink-muted">
+            {customerSheet === "data"
+              ? "Data customer yang sudah tercatat. Perubahan di sini langsung memperbarui master."
+              : viewDef.intro}
+          </p>
         </div>
+        {customerSheet === "data" ? null : (
         <div className="flex flex-row flex-wrap items-center gap-2 print:hidden sm:justify-end">
           <PengajuanExportActions
             pdfHref={`/api/pengajuan/export?type=${encodeURIComponent(viewDef.type)}`}
@@ -74,13 +98,20 @@ export default async function PengajuanTypePage({
             Buat pengajuan
           </Link>
         </div>
+        )}
       </div>
       {customerSheet ? (
-        <CustomerSheets active={customerSheet} mode="list" />
+        <CustomerSheets
+          active={customerSheet}
+          mode="list"
+          showData={canEditCustomer}
+        />
       ) : null}
       {customerSheet === "tambah" && user.role === "admin" ? (
         <CustomerCodeStartForm initial={getCustomerCodeStart()} />
       ) : null}
+      {customerSheet === "data" ? <CustomerMasterList customers={customers} /> : null}
+      {customerSheet === "data" ? null : (
       <PengajuanList
         items={items}
         customerCodes={
@@ -88,6 +119,7 @@ export default async function PengajuanTypePage({
         }
         viewer={{ id: user.id, role: user.role, staffId: user.staffId }}
       />
+      )}
     </div>
   );
 }

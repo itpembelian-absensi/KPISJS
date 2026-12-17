@@ -276,6 +276,14 @@ export function PengajuanList({
                         >
                           {code}
                         </Link>
+                        {viewer.role === "admin" && customerCodes?.[item.id] ? (
+                          <Link
+                            href={`/pengajuan/customer/edit/${encodeURIComponent(customerCodes[item.id])}`}
+                            className="mt-1 block text-xs text-brand-deep hover:underline print:hidden"
+                          >
+                            Edit data
+                          </Link>
+                        ) : null}
                       </td>
                       <td className="px-4 py-3 align-top">
                         <Link

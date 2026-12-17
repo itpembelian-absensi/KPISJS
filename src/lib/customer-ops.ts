@@ -1,6 +1,9 @@
 import { randomUUID } from "crypto";
 import { getDb, getMeta, setMeta } from "./db";
+import { formatMoneyCurrency, moneyDigits } from "./money";
 import { fallbackApproval } from "./pengajuan-approval-view";
+import { CUSTOMER_TYPE_OPTIONS, TOP_OPTIONS } from "./pengajuan";
+import { listSales } from "./sales-ops";
 import type { MasterCustomer, Pengajuan, PengajuanStatus } from "./types";
 
 const CUSTOMER_CODE_START_META = "customer_code_start";
@@ -61,6 +64,9 @@ type CustomerRow = {
   npwp: string;
   ktp?: string | null;
   pic_name: string;
+  sales_name?: string | null;
+  bank_account?: string | null;
+  bank_name?: string | null;
   address: string;
   credit_limit: string;
   term_of_payment: string;
@@ -98,6 +104,9 @@ function mapCustomer(row: CustomerRow): MasterCustomer {
     npwp: row.npwp,
     ktp: row.ktp || "",
     picName: row.pic_name,
+    salesName: row.sales_name || "",
+    bankAccount: row.bank_account || "",
+    bankName: row.bank_name || "",
     address: row.address,
     creditLimit: row.credit_limit,
     termOfPayment: row.term_of_payment,
@@ -133,6 +142,187 @@ export function listCustomers(): MasterCustomer[] {
     .prepare(`SELECT * FROM customers ORDER BY created_at DESC`)
     .all() as CustomerRow[];
   return rows.map(mapCustomer);
+}
+
+export type CustomerEditInput = {
+  code: string;
+  name: string;
+  customerType: string;
+  phone: string;
+  email: string;
+  npwp: string;
+  ktp: string;
+  picName: string;
+  salesName: string;
+  bankAccount: string;
+  bankName: string;
+  address: string;
+  creditLimit: string;
+  termOfPayment: string;
+};
+
+function cleanText(value: string): string {
+  return value.trim().replace(/\s+/g, " ");
+}
+
+function normalizeBankAccount(value: string): { error: string } | { account: string } {
+  const trimmed = value.trim();
+  if (!trimmed) return { error: "Nomor rekening wajib diisi" };
+  const digits = trimmed.replace(/\D/g, "");
+  const compact = trimmed.replace(/[\s.-]/g, "");
+  if (digits.length < 6 || digits.length > 24 || digits !== compact) {
+    return { error: "Nomor rekening harus 6–24 digit" };
+  }
+  return { account: digits };
+}
+
+function syncCustomerSubmission(customer: MasterCustomer) {
+  const db = getDb();
+  const row = db
+    .prepare(
+      `SELECT payload_json FROM submissions WHERE id = ? AND type = 'customer'`,
+    )
+    .get(customer.submissionId) as { payload_json: string } | undefined;
+  if (!row) return;
+
+  let payload: Record<string, string> = {};
+  try {
+    const parsed = JSON.parse(row.payload_json) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      payload = Object.fromEntries(
+        Object.entries(parsed as Record<string, unknown>).map(([key, value]) => [
+          key,
+          String(value ?? ""),
+        ]),
+      );
+    }
+  } catch {
+    payload = {};
+  }
+
+  payload.namaCustomer = customer.name;
+  payload.tipeCustomer = customer.customerType;
+  payload.telepon = customer.phone;
+  payload.email = customer.email;
+  payload.npwp = customer.npwp;
+  payload.noKtp = customer.ktp;
+  payload.namaPic = customer.picName;
+  payload.namaSales = customer.salesName;
+  payload.noRekening = customer.bankAccount;
+  payload.namaBank = customer.bankName;
+  payload.alamat = customer.address;
+  payload.limit = customer.creditLimit;
+  payload.termOfPayment = customer.termOfPayment;
+
+  db.prepare(
+    `UPDATE submissions
+     SET title = ?, payload_json = ?, updated_at = ?
+     WHERE id = ? AND type = 'customer'`,
+  ).run(
+    `Customer ${customer.name}`.slice(0, 180),
+    JSON.stringify(payload),
+    customer.updatedAt,
+    customer.submissionId,
+  );
+}
+
+/** Perbarui data master customer. Kode tidak berubah. */
+export function updateCustomer(
+  input: CustomerEditInput,
+): { error: string } | MasterCustomer {
+  const current = getCustomerByCode(input.code);
+  if (!current) return { error: "Customer tidak ditemukan" };
+
+  const name = cleanText(input.name);
+  if (!name) return { error: "Nama customer wajib diisi" };
+  if (name.length > 180) return { error: "Nama customer terlalu panjang" };
+
+  const customerType = input.customerType.trim();
+  if (
+    !customerType ||
+    (!CUSTOMER_TYPE_OPTIONS.includes(customerType) &&
+      customerType !== current.customerType)
+  ) {
+    return { error: "Tipe customer tidak valid" };
+  }
+
+  const phone = input.phone.trim();
+  if (!phone) return { error: "Telepon wajib diisi" };
+  if (phone.length > 300) return { error: "Telepon terlalu panjang" };
+
+  const email = input.email.trim();
+  if (email.length > 300) return { error: "Email terlalu panjang" };
+
+  const npwp = input.npwp.trim();
+  if (npwp.length > 300) return { error: "NPWP terlalu panjang" };
+  const ktp = input.ktp.trim();
+  if (ktp.length > 300) return { error: "No KTP terlalu panjang" };
+
+  const picName = cleanText(input.picName);
+  if (!picName) return { error: "Nama PIC wajib diisi" };
+  if (picName.length > 300) return { error: "Nama PIC terlalu panjang" };
+
+  const salesName = cleanText(input.salesName);
+  if (!salesName) return { error: "Nama sales wajib diisi" };
+  const activeSales = listSales(true).map((item) => item.name);
+  if (salesName !== current.salesName && !activeSales.includes(salesName)) {
+    return { error: "Nama sales tidak ada di master sales" };
+  }
+
+  const account = normalizeBankAccount(input.bankAccount);
+  if ("error" in account) return account;
+  const bankName = cleanText(input.bankName);
+  if (!bankName) return { error: "Nama bank wajib diisi" };
+  if (bankName.length > 300) return { error: "Nama bank terlalu panjang" };
+
+  const address = input.address.trim();
+  if (!address) return { error: "Alamat wajib diisi" };
+  if (address.length > 2000) return { error: "Alamat terlalu panjang" };
+
+  const digits = moneyDigits(input.creditLimit);
+  if (!digits) return { error: "Limit harus berupa angka" };
+  const creditLimit = formatMoneyCurrency(digits);
+
+  const termOfPayment = input.termOfPayment.trim();
+  if (
+    !termOfPayment ||
+    (!TOP_OPTIONS.includes(termOfPayment) && termOfPayment !== current.termOfPayment)
+  ) {
+    return { error: "Term of Payment tidak valid" };
+  }
+
+  const now = new Date().toISOString();
+  const db = getDb();
+  const save = db.transaction(() => {
+    db.prepare(
+      `UPDATE customers
+       SET name = ?, customer_type = ?, phone = ?, email = ?, npwp = ?, ktp = ?,
+           pic_name = ?, address = ?, credit_limit = ?, term_of_payment = ?,
+           sales_name = ?, bank_account = ?, bank_name = ?, updated_at = ?
+       WHERE id = ?`,
+    ).run(
+      name,
+      customerType,
+      phone,
+      email,
+      npwp,
+      ktp,
+      picName,
+      address,
+      creditLimit,
+      termOfPayment,
+      salesName,
+      account.account,
+      bankName,
+      now,
+      current.id,
+    );
+    const saved = getCustomerByCode(current.code);
+    if (saved) syncCustomerSubmission(saved);
+  });
+  save();
+
+  return getCustomerByCode(current.code) ?? { error: "Customer tidak ditemukan" };
 }
 
 export function getCustomerByCode(code: string): MasterCustomer | null {
@@ -174,9 +364,10 @@ export function saveCustomerFromSubmission(
   const insert = db.prepare(
     `INSERT INTO customers (
       id, code, name, customer_type, phone, email, npwp, ktp, pic_name, address,
-      credit_limit, term_of_payment, photo_urls_json, note, status,
+      credit_limit, term_of_payment, sales_name, bank_account, bank_name,
+      photo_urls_json, note, status,
       submission_id, requester_name, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const customerName = payload.namaCustomer || item.title;
   let saved = false;
@@ -196,6 +387,9 @@ export function saveCustomerFromSubmission(
         payload.alamat || "",
         payload.limit || "",
         payload.termOfPayment || "",
+        payload.namaSales || "",
+        payload.noRekening || "",
+        payload.namaBank || "",
         JSON.stringify(item.photoUrls),
         item.note,
         item.status,
@@ -259,6 +453,15 @@ export function revertCustomerChange(item: Pengajuan) {
   const top = payload.termOfPayment?.trim()
     ? payload.topLama?.trim() || current.term_of_payment
     : current.term_of_payment;
+  const salesName = payload.namaSales?.trim()
+    ? payload.salesLama?.trim() || current.sales_name || ""
+    : current.sales_name || "";
+  const bankAccount = payload.noRekening?.trim()
+    ? payload.rekeningLama?.trim() || current.bank_account || ""
+    : current.bank_account || "";
+  const bankName = payload.namaBank?.trim()
+    ? payload.bankLama?.trim() || current.bank_name || ""
+    : current.bank_name || "";
   const lastChange = payload.dataBaru?.trim()
     ? payload.dataLama?.trim() || ""
     : current.last_change;
@@ -266,10 +469,20 @@ export function revertCustomerChange(item: Pengajuan) {
   getDb()
     .prepare(
       `UPDATE customers
-       SET credit_limit = ?, term_of_payment = ?, last_change = ?, updated_at = ?
+       SET credit_limit = ?, term_of_payment = ?, sales_name = ?,
+           bank_account = ?, bank_name = ?, last_change = ?, updated_at = ?
        WHERE id = ?`,
     )
-    .run(limit, top, lastChange, new Date().toISOString(), id);
+    .run(
+      limit,
+      top,
+      salesName,
+      bankAccount,
+      bankName,
+      lastChange,
+      new Date().toISOString(),
+      id,
+    );
 }
 
 /** Terapkan perubahan limit, TOP, dan catatan setelah pengajuan disetujui. */
@@ -287,6 +500,9 @@ export function applyCustomerChange(item: Pengajuan) {
     .get(id) as CustomerRow;
   const limit = item.payload.limitBaru?.trim() || current.credit_limit;
   const top = item.payload.termOfPayment?.trim() || current.term_of_payment;
+  const salesName = item.payload.namaSales?.trim() || current.sales_name || "";
+  const bankAccount = item.payload.noRekening?.trim() || current.bank_account || "";
+  const bankName = item.payload.namaBank?.trim() || current.bank_name || "";
   const lastChange = item.payload.dataBaru?.trim() || current.last_change;
   const photos = parsePhotoUrls(current.photo_urls_json);
   for (const url of item.photoUrls) {
@@ -296,13 +512,17 @@ export function applyCustomerChange(item: Pengajuan) {
   getDb()
     .prepare(
       `UPDATE customers
-       SET credit_limit = ?, term_of_payment = ?, last_change = ?,
+       SET credit_limit = ?, term_of_payment = ?, sales_name = ?,
+           bank_account = ?, bank_name = ?, last_change = ?,
            photo_urls_json = ?, updated_at = ?
        WHERE id = ?`,
     )
     .run(
       limit,
       top,
+      salesName,
+      bankAccount,
+      bankName,
       lastChange,
       JSON.stringify(photos),
       new Date().toISOString(),

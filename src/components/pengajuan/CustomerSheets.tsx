@@ -3,9 +3,11 @@ import Link from "next/link";
 export function CustomerSheets({
   active,
   mode,
+  showData = false,
 }: {
-  active: "tambah" | "ubah";
+  active: "tambah" | "ubah" | "data";
   mode: "list" | "form";
+  showData?: boolean;
 }) {
   const base =
     mode === "form" ? "/pengajuan/customer/baru" : "/pengajuan/customer";
@@ -16,6 +18,18 @@ export function CustomerSheets({
       label: "Perubahan Data Customer",
       href: `${base}?sheet=ubah`,
     },
+    ...(showData
+      ? [
+          {
+            id: "data" as const,
+            label: "Data Customer",
+            href:
+              mode === "form"
+                ? "/pengajuan/customer?sheet=data"
+                : `${base}?sheet=data`,
+          },
+        ]
+      : []),
   ];
 
   return (

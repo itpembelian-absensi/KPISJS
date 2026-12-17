@@ -2,6 +2,7 @@ import { randomUUID } from "crypto";
 import { SESSION_DAYS } from "./auth";
 import { seedAssetCategoriesIfEmpty, seedAssetCategoryMenuIfMissing } from "./asset-category-ops";
 import { seedJenisDataIfEmpty, seedJenisDataMenuIfMissing } from "./jenis-data-ops";
+import { seedSalesMenuIfMissing } from "./sales-ops";
 import { seedMajuGroupsIfEmpty, seedMajuMenuIfMissing } from "./kpi-maju-ops";
 import {
   resolveJabatanId,
@@ -1265,6 +1266,7 @@ function ensureDb() {
   seedAssetCategoryMenuIfMissing();
   seedJenisDataIfEmpty();
   seedJenisDataMenuIfMissing();
+  seedSalesMenuIfMissing();
   seedMajuGroupsIfEmpty();
   seedMajuMenuIfMissing();
   seedJabatan();

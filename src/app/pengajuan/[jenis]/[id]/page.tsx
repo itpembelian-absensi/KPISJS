@@ -37,6 +37,8 @@ export default async function PengajuanDetailPage({
   const viewer = { id: user.id, role: user.role, staffId: user.staffId };
   const canReview = canActOnPengajuan(viewer, item);
   const canUnapprove = canUnapprovePengajuan(viewer, item);
+  const customerCode =
+    item.type === "customer" ? getCustomerCodeBySubmission(item.id) : null;
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
@@ -66,15 +68,16 @@ export default async function PengajuanDetailPage({
       </div>
       <PengajuanDetail
         item={item}
-        displayCode={
-          item.type === "customer"
-            ? (getCustomerCodeBySubmission(item.id) ?? undefined)
-            : undefined
-        }
+        displayCode={customerCode ?? undefined}
         def={{ label: def.label, fields: def.fields, photos: def.photos }}
         canReview={canReview}
         canUnapprove={canUnapprove}
         canDelete={user.role === "admin"}
+        editHref={
+          user.role === "admin" && customerCode
+            ? `/pengajuan/customer/edit/${encodeURIComponent(customerCode)}`
+            : undefined
+        }
       />
     </div>
   );

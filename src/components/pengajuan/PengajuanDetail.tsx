@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { formatMoneyCurrency, terbilangRupiah } from "@/lib/money";
 import type { PengajuanField } from "@/lib/pengajuan";
@@ -141,6 +142,7 @@ export function PengajuanDetail({
   canReview,
   canUnapprove,
   canDelete = false,
+  editHref,
 }: {
   item: Pengajuan;
   displayCode?: string;
@@ -148,6 +150,7 @@ export function PengajuanDetail({
   canReview: boolean;
   canUnapprove: boolean;
   canDelete?: boolean;
+  editHref?: string;
 }) {
   const router = useRouter();
   const [note, setNote] = useState("");
@@ -225,6 +228,14 @@ export function PengajuanDetail({
             <h2 className="mt-1 text-xl font-semibold tracking-tight">
               {item.title}
             </h2>
+            {editHref ? (
+              <Link
+                href={editHref}
+                className="mt-2 inline-block text-sm font-medium text-brand-deep hover:underline print:hidden"
+              >
+                Edit data customer
+              </Link>
+            ) : null}
             <p className="mt-1 text-sm text-ink-muted">
               {item.requesterName} · {item.requesterDept}
             </p>

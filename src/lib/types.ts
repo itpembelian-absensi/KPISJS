@@ -53,6 +53,14 @@ export interface MasterAssetCategory {
   active: boolean;
 }
 
+/** Nama sales yang bisa dipilih di pengajuan customer. */
+export interface MasterSales {
+  id: string;
+  name: string;
+  sortOrder: number;
+  active: boolean;
+}
+
 /** Pilihan jenis data pada pengajuan Perubahan Data Orlansoft. */
 export interface MasterJenisData {
   id: string;
@@ -991,6 +999,9 @@ export interface MasterCustomer {
   npwp: string;
   ktp: string;
   picName: string;
+  salesName: string;
+  bankAccount: string;
+  bankName: string;
   address: string;
   creditLimit: string;
   termOfPayment: string;

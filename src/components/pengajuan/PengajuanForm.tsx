@@ -29,6 +29,9 @@ export type CustomerChoice = {
   npwp: string;
   ktp: string;
   picName: string;
+  salesName: string;
+  bankAccount: string;
+  bankName: string;
   address: string;
 };
 
@@ -196,6 +199,16 @@ function FieldControl({
             Belum ada kategori aktif. Isi dulu di Master Kategori Aset.
           </p>
         ) : null}
+        {field.key === "namaSales" && (field.options ?? []).length === 0 ? (
+          <p className="mt-1 text-xs text-ink-muted">
+            Belum ada sales aktif. Isi dulu di Master Sales.
+          </p>
+        ) : null}
+        {field.key === "namaSales" && !field.required ? (
+          <p className="mt-1 text-xs text-ink-muted">
+            Kosongkan jika sales tidak diubah.
+          </p>
+        ) : null}
         {field.key === "objek" && (field.options ?? []).length === 0 ? (
           <p className="mt-1 text-xs text-ink-muted">
             Belum ada jenis data aktif. Isi dulu di Master Jenis Data.
@@ -259,6 +272,9 @@ export function PengajuanForm({
     namaCustomer: "",
     limitLama: "",
     topLama: "",
+    salesLama: "",
+    rekeningLama: "",
+    bankLama: "",
     dataLama: "",
   });
 
@@ -321,6 +337,9 @@ export function PengajuanForm({
         namaCustomer: "",
         limitLama: "",
         topLama: "",
+        salesLama: "",
+        rekeningLama: "",
+        bankLama: "",
         dataLama: "",
       });
       return;
@@ -330,6 +349,9 @@ export function PengajuanForm({
       namaCustomer: customer.name,
       limitLama: customer.creditLimit,
       topLama: customer.termOfPayment,
+      salesLama: customer.salesName,
+      rekeningLama: customer.bankAccount,
+      bankLama: customer.bankName,
       dataLama: currentOtherData(customer),
     });
   }

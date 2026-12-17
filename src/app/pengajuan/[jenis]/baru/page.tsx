@@ -6,6 +6,7 @@ import { canViewAllTickets } from "@/lib/auth";
 import { listAssetCategories } from "@/lib/asset-category-ops";
 import { listJenisData } from "@/lib/jenis-data-ops";
 import { listCustomers } from "@/lib/customer-ops";
+import { listSales } from "@/lib/sales-ops";
 import { getPengajuanType } from "@/lib/pengajuan";
 import { requireMenu } from "@/lib/session";
 import { uniqueDepartmentScoreRules } from "@/lib/activity-score-metrics";
@@ -38,11 +39,16 @@ export default async function PengajuanBaruPage({
     formDef.type === "asset" ? listAssetCategories(true).map((item) => item.name) : null;
   const jenisData =
     formDef.type === "perubahan" ? listJenisData(true).map((item) => item.name) : null;
+  const salesNames =
+    formDef.type === "customer" || formDef.type === "customer_ubah"
+      ? listSales(true).map((item) => item.name)
+      : null;
   const fields = formDef.fields.map((field) => {
     if (field.key === "kategoriAsset") {
       return { ...field, options: assetCategories ?? [] };
     }
     if (field.key === "objek") return { ...field, options: jenisData ?? [] };
+    if (field.key === "namaSales") return { ...field, options: salesNames ?? [] };
     return field;
   });
   const departments = listDepartments(true);
@@ -89,6 +95,7 @@ export default async function PengajuanBaruPage({
           <CustomerSheets
             active={customerChange ? "ubah" : "tambah"}
             mode="form"
+            showData={user.role === "admin"}
           />
         ) : null}
         <PengajuanForm
@@ -117,6 +124,9 @@ export default async function PengajuanBaruPage({
                     npwp: customer.npwp,
                     ktp: customer.ktp,
                     picName: customer.picName,
+                    salesName: customer.salesName,
+                    bankAccount: customer.bankAccount,
+                    bankName: customer.bankName,
                     address: customer.address,
                   }))
               : undefined

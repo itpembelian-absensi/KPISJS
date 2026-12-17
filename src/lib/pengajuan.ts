@@ -35,7 +35,15 @@ export type PengajuanTypeDef = {
 
 export const PENGAJUAN_MAX_PHOTOS = 8;
 
-const TOP_OPTIONS = [
+export const CUSTOMER_TYPE_OPTIONS = [
+  "Toko",
+  "Perusahaan",
+  "Perorangan",
+  "Kontraktor",
+  "Manufacture",
+];
+
+export const TOP_OPTIONS = [
   "Tunai",
   "COD",
   "7 hari",
@@ -119,7 +127,7 @@ export const PENGAJUAN_TYPES: PengajuanTypeDef[] = [
     menuHint: "Tambah atau ubah data customer",
     kicker: "Penambahan master",
     intro:
-      "Ajukan customer baru agar bisa dicatat di sistem. Lengkapi identitas, limit, Term of Payment, dan foto pendukung.",
+      "Ajukan customer baru agar bisa dicatat di sistem. Lengkapi identitas, sales, rekening bank, limit, Term of Payment, dan foto pendukung.",
     fields: [
       {
         key: "namaCustomer",
@@ -134,7 +142,7 @@ export const PENGAJUAN_TYPES: PengajuanTypeDef[] = [
         label: "Tipe",
         kind: "select",
         required: true,
-        options: ["Toko", "Perusahaan", "Perorangan", "Kontraktor", "Manufacture"],
+        options: CUSTOMER_TYPE_OPTIONS,
       },
       {
         key: "telepon",
@@ -167,6 +175,26 @@ export const PENGAJUAN_TYPES: PengajuanTypeDef[] = [
         kind: "text",
         required: true,
         placeholder: "Kontak yang bisa dihubungi",
+      },
+      {
+        key: "namaSales",
+        label: "Nama sales",
+        kind: "select",
+        required: true,
+      },
+      {
+        key: "noRekening",
+        label: "Nomor rekening",
+        kind: "text",
+        required: true,
+        placeholder: "Nomor rekening bank customer",
+      },
+      {
+        key: "namaBank",
+        label: "Nama bank",
+        kind: "text",
+        required: true,
+        placeholder: "Contoh: BCA, Mandiri, BRI",
       },
       {
         key: "alamat",
@@ -208,7 +236,7 @@ export const PENGAJUAN_TYPES: PengajuanTypeDef[] = [
     menuHint: "Ubah customer yang sudah ada",
     kicker: "Perubahan master",
     intro:
-      "Ajukan perubahan data customer yang sudah tercatat. Isi data lama dan data baru, termasuk limit dan Term of Payment bila ikut berubah.",
+      "Ajukan perubahan data customer yang sudah tercatat. Isi data lama dan data baru, termasuk sales, rekening, limit, dan Term of Payment bila ikut berubah.",
     listed: false,
     photos: true,
     fields: [
@@ -249,6 +277,41 @@ export const PENGAJUAN_TYPES: PengajuanTypeDef[] = [
         label: "Term of Payment baru",
         kind: "select",
         options: TOP_OPTIONS,
+      },
+      {
+        key: "salesLama",
+        label: "Sales saat ini",
+        kind: "text",
+        placeholder: "Terisi dari master customer",
+      },
+      {
+        key: "namaSales",
+        label: "Sales baru",
+        kind: "select",
+      },
+      {
+        key: "rekeningLama",
+        label: "Nomor rekening saat ini",
+        kind: "text",
+        placeholder: "Terisi dari master customer",
+      },
+      {
+        key: "noRekening",
+        label: "Nomor rekening baru",
+        kind: "text",
+        placeholder: "Kosongkan jika tidak diubah",
+      },
+      {
+        key: "bankLama",
+        label: "Nama bank saat ini",
+        kind: "text",
+        placeholder: "Terisi dari master customer",
+      },
+      {
+        key: "namaBank",
+        label: "Nama bank baru",
+        kind: "text",
+        placeholder: "Kosongkan jika tidak diubah",
       },
       {
         key: "dataLama",
@@ -583,16 +646,28 @@ export function parsePengajuanPayload(
     payload[field.key] = value;
   }
 
+  if (payload.noRekening) {
+    const digits = payload.noRekening.replace(/\D/g, "");
+    const compact = payload.noRekening.replace(/[\s.-]/g, "");
+    if (digits.length < 6 || digits.length > 24 || digits !== compact) {
+      return { error: "Nomor rekening harus 6–24 digit" };
+    }
+    payload.noRekening = digits;
+  }
+
   if (type === "customer_ubah") {
     const changed = [
       payload.limitBaru,
       payload.termOfPayment,
+      payload.namaSales,
+      payload.noRekening,
+      payload.namaBank,
       payload.dataBaru,
     ].some((value) => value.trim().length > 0);
     if (!changed) {
       return {
         error:
-          "Isi limit baru, Term of Payment baru, atau data lain yang diminta",
+          "Isi sales baru, rekening baru, nama bank baru, limit baru, Term of Payment baru, atau data lain yang diminta",
       };
     }
   }
