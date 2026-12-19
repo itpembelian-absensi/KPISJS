@@ -30,6 +30,7 @@ export function ProjectDetailClient({
   department,
   kpiFunction,
   owner,
+  collaborators = [],
   activities,
   backHref = "/kpi/departments?tab=project",
 }: {
@@ -37,6 +38,7 @@ export function ProjectDetailClient({
   department: Department | null;
   kpiFunction: KpiFunction | null;
   owner: StaffMember | null;
+  collaborators?: StaffMember[];
   activities: KpiActivity[];
   backHref?: string;
 }) {
@@ -75,6 +77,18 @@ export function ProjectDetailClient({
             <dt className="text-xs text-ink-muted">Owner</dt>
             <dd className="mt-0.5 font-medium">
               {owner ? `${owner.name} (${owner.employeeCode})` : "—"}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs text-ink-muted">
+              Karyawan departemen lain
+            </dt>
+            <dd className="mt-0.5 font-medium">
+              {collaborators.length
+                ? collaborators
+                    .map((member) => `${member.name} (${member.employeeCode})`)
+                    .join(", ")
+                : "—"}
             </dd>
           </div>
           <div>

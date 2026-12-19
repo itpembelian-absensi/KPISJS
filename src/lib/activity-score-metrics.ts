@@ -123,11 +123,130 @@ export function uniqueDepartmentScoreRules(
   );
 }
 
+export function activityCollaboratorIds(activity: KpiActivity): string[] {
+  return Array.isArray(activity.collaboratorStaffIds)
+    ? activity.collaboratorStaffIds.filter(Boolean)
+    : [];
+}
+
+export function activityCreditsStaff(
+  activity: KpiActivity,
+  staffId: string,
+): boolean {
+  if (!staffId) return false;
+  if (activity.assigneeStaffId === staffId) return true;
+  return activityCollaboratorIds(activity).includes(staffId);
+}
+
+/** Kegiatan dept lain dihitung ke skor karyawan kolaborator di dept-nya sendiri. */
+export function activityAsStaffScoreView(
+  activity: KpiActivity,
+  staffDepartmentId: string,
+): KpiActivity {
+  if (activity.departmentId === staffDepartmentId) return activity;
+  return {
+    ...activity,
+    departmentId: staffDepartmentId,
+    scoreIndicatorId: null,
+    kpiFunctionId: null,
+    collaborationScore: true,
+  };
+}
+
+export function activitiesForStaffScore(
+  activities: KpiActivity[],
+  opts: {
+    staffId: string;
+    departmentId: string;
+    periodLabel?: string | null;
+    adminStaffIds?: Iterable<string> | null;
+  },
+): KpiActivity[] {
+  const adminSet = new Set(opts.adminStaffIds ?? []);
+  if (adminSet.has(opts.staffId)) return [];
+  return activities
+    .filter((activity) => {
+      if (activity.status === "cancelled") return false;
+      if (!activityCreditsStaff(activity, opts.staffId)) return false;
+      if (
+        opts.periodLabel &&
+        !activityInScorePeriod(
+          activity.activityDate,
+          activity.createdAt,
+          opts.periodLabel,
+        )
+      ) {
+        return false;
+      }
+      return true;
+    })
+    .map((activity) => activityAsStaffScoreView(activity, opts.departmentId));
+}
+
+type ScoreFunctionRef = { id: string; name: string };
+
+function collaborationScoreIndicator(indicator: KpiScoreIndicator): boolean {
+  if (indicator.metricType === "attendance") return false;
+  const source = resolveIndicatorDataSource(
+    indicator.metricType,
+    indicator.config,
+  );
+  return (
+    source !== "attendance" &&
+    source !== "ticket" &&
+    source !== "wa_report" &&
+    source !== "meeting"
+  );
+}
+
+function collaborationKeywordMatch(
+  activity: KpiActivity,
+  indicator: KpiScoreIndicator,
+): boolean {
+  if (!collaborationScoreIndicator(indicator)) return false;
+  if (activity.departmentId !== indicator.departmentId) return false;
+  const terms = indicatorSearchTerms(indicator);
+  if (terms.length === 0) return isActivitySourcedIndicator(indicator);
+  const hay = `${activity.title} ${activity.description}`.toLowerCase();
+  return terms.some((term) => hay.includes(term));
+}
+
+function jalinKerjaSamaFunctionIds(
+  functions: ScoreFunctionRef[] | undefined,
+): Set<string> {
+  return new Set(
+    (functions ?? [])
+      .filter((fn) => /jalin\s*kerja\s*sama/i.test(fn.name))
+      .map((fn) => fn.id),
+  );
+}
+
+function collaborationFallbackIndicators(
+  activity: KpiActivity,
+  indicators: KpiScoreIndicator[],
+  functions?: ScoreFunctionRef[],
+): KpiScoreIndicator[] {
+  const inDept = indicators.filter(
+    (indicator) =>
+      indicator.departmentId === activity.departmentId &&
+      collaborationScoreIndicator(indicator),
+  );
+  const activitySourced = inDept.filter((indicator) =>
+    isActivitySourcedIndicator(indicator),
+  );
+  if (activitySourced.length > 0) return activitySourced;
+  const jalinIds = jalinKerjaSamaFunctionIds(functions);
+  return inDept.filter((indicator) => jalinIds.has(indicator.kpiFunctionId));
+}
+
 export function activityMatchesIndicator(
   activity: KpiActivity,
   indicator: KpiScoreIndicator,
   rules?: KpiScoreIndicator[],
 ): boolean {
+  if (activity.collaborationScore) {
+    return collaborationKeywordMatch(activity, indicator);
+  }
   if (activity.scoreIndicatorId) {
     if (activity.departmentId !== indicator.departmentId) return false;
     if (activity.scoreIndicatorId === indicator.id) return true;
@@ -140,6 +259,27 @@ export function activityMatchesIndicator(
   if (terms.length === 0) return true;
   const hay = `${activity.title} ${activity.description}`.toLowerCase();
   return terms.some((term) => hay.includes(term));
+}
+
+function activitiesMatchingIndicator(
+  indicator: KpiScoreIndicator,
+  activities: KpiActivity[],
+  rules?: KpiScoreIndicator[],
+  functions?: ScoreFunctionRef[],
+): KpiActivity[] {
+  const pool = rules ?? [];
+  return activities.filter((activity) => {
+    if (activityMatchesIndicator(activity, indicator, rules)) return true;
+    if (!activity.collaborationScore) return false;
+    if (activity.departmentId !== indicator.departmentId) return false;
+    const keywordHit = pool.some((candidate) =>
+      collaborationKeywordMatch(activity, candidate),
+    );
+    if (keywordHit) return false;
+    return collaborationFallbackIndicators(activity, pool, functions).some(
+      (candidate) => candidate.id === indicator.id,
+    );
+  });
 }
 
 export function filterActivitiesForScoreMetrics(
@@ -159,7 +299,7 @@ export function filterActivitiesForScoreMetrics(
     }
     if (a.assigneeStaffId && adminSet.has(a.assigneeStaffId)) return false;
     if (opts.assigneeStaffId) {
-      if (a.assigneeStaffId !== opts.assigneeStaffId) return false;
+      if (!activityCreditsStaff(a, opts.assigneeStaffId)) return false;
     }
     if (opts.periodLabel) {
       if (
@@ -225,15 +365,26 @@ export function activityActualValueForIndicator(
   indicator: KpiScoreIndicator,
   activities: KpiActivity[],
   rules?: KpiScoreIndicator[],
+  functions?: ScoreFunctionRef[],
 ): number | null {
-  const matched = activities.filter((a) =>
-    activityMatchesIndicator(a, indicator, rules),
+  const matched = activitiesMatchingIndicator(
+    indicator,
+    activities,
+    rules,
+    functions,
   );
   const explicit = matched.some((activity) => Boolean(activity.scoreIndicatorId));
-  if (!explicit && !isActivitySourcedIndicator(indicator)) return null;
+  const collaboration = matched.some((activity) => activity.collaborationScore);
+  if (
+    !explicit &&
+    !collaboration &&
+    !isActivitySourcedIndicator(indicator)
+  ) {
+    return null;
+  }
   const metrics = computeActivityScoreMetrics(matched);
   if (metrics.achievementPercent == null) return null;
-  if (explicit) {
+  if (explicit || collaboration) {
     return achievementToIndicatorActual(indicator, metrics.achievementPercent);
   }
   return metrics.achievementPercent;
@@ -252,6 +403,7 @@ export function activityPeriodLabels(activities: KpiActivity[]): string[] {
 export function activityMetricItemsForIndicators(
   indicators: KpiScoreIndicator[],
   activities: KpiActivity[],
+  functions?: ScoreFunctionRef[],
 ): Array<{ indicatorId: string; actualValue: number; notes: string }> {
   const items: Array<{
     indicatorId: string;
@@ -259,12 +411,21 @@ export function activityMetricItemsForIndicators(
     notes: string;
   }> = [];
   for (const ind of indicators) {
-    const matched = activities.filter((a) =>
-      activityMatchesIndicator(a, ind, indicators),
+    const matched = activitiesMatchingIndicator(
+      ind,
+      activities,
+      indicators,
+      functions,
     );
     const explicit = matched.some((activity) => Boolean(activity.scoreIndicatorId));
-    if (!explicit && !isActivitySourcedIndicator(ind)) continue;
-    const value = activityActualValueForIndicator(ind, activities, indicators);
+    const collaboration = matched.some((activity) => activity.collaborationScore);
+    if (!explicit && !collaboration && !isActivitySourcedIndicator(ind)) continue;
+    const value = activityActualValueForIndicator(
+      ind,
+      activities,
+      indicators,
+      functions,
+    );
     if (value == null) continue;
     const metrics = computeActivityScoreMetrics(matched);
     items.push({
@@ -272,7 +433,9 @@ export function activityMetricItemsForIndicators(
       actualValue: value,
       notes: explicit
         ? `Auto dari kegiatan tertaut · ${metrics.done}/${metrics.total} selesai · ${metrics.inProgress} berjalan`
-        : `Auto dari kegiatan · ${metrics.done}/${metrics.total} selesai · ${metrics.inProgress} berjalan`,
+        : collaboration
+          ? `Auto dari kerjasama kegiatan · ${metrics.done}/${metrics.total} selesai · ${metrics.inProgress} berjalan`
+          : `Auto dari kegiatan · ${metrics.done}/${metrics.total} selesai · ${metrics.inProgress} berjalan`,
     });
   }
   return items;

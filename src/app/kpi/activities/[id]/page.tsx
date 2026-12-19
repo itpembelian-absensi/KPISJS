@@ -25,9 +25,14 @@ export default async function ActivityDetailPage({
   const activity = getKpiActivity(id);
   if (!activity) notFound();
 
+  const involved =
+    Boolean(user.staffId) &&
+    ((activity.collaboratorStaffIds ?? []).includes(user.staffId as string) ||
+      activity.assigneeStaffId === user.staffId);
   if (
     isStaffDeptKpiLimited(user.role) &&
-    user.departmentId !== activity.departmentId
+    user.departmentId !== activity.departmentId &&
+    !involved
   ) {
     redirect("/kpi/departments");
   }
@@ -38,9 +43,13 @@ export default async function ActivityDetailPage({
   const kpiFunction = activity.kpiFunctionId
     ? listKpiFunctions().find((f) => f.id === activity.kpiFunctionId) ?? null
     : null;
+  const staff = listStaff();
   const assignee = activity.assigneeStaffId
-    ? listStaff().find((s) => s.id === activity.assigneeStaffId) ?? null
+    ? staff.find((s) => s.id === activity.assigneeStaffId) ?? null
     : null;
+  const collaborators = (activity.collaboratorStaffIds ?? [])
+    .map((id) => staff.find((s) => s.id === id) ?? null)
+    .filter((member): member is NonNullable<typeof member> => Boolean(member));
 
   return (
     <ActivityDetailClient
@@ -48,6 +57,7 @@ export default async function ActivityDetailPage({
       project={project}
       kpiFunction={kpiFunction}
       assignee={assignee}
+      collaborators={collaborators}
     />
   );
 }

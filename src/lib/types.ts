@@ -233,6 +233,8 @@ export interface KpiProject {
   description: string;
   status: KpiProjectStatus;
   ownerStaffId: string | null;
+  /** Karyawan departemen lain yang ikut project; KPI mereka juga dihitung. */
+  collaboratorStaffIds: string[];
   startDate: string | null;
   endDate: string | null;
   progressPercent: number;
@@ -339,6 +341,13 @@ export interface KpiActivity {
   /** Harian | Mingguan | Bulanan */
   frequency: KpiActivityFrequency;
   assigneeStaffId: string | null;
+  /** Karyawan departemen lain yang ikut kegiatan; KPI mereka juga dihitung. */
+  collaboratorStaffIds: string[];
+  /**
+   * Hanya untuk perhitungan skor: kegiatan dept lain yang dikerjakan
+   * karyawan ini sebagai kolaborator.
+   */
+  collaborationScore?: boolean;
   activityDate: string | null;
   /** URL publik foto kegiatan, mis. /uploads/activities/... */
   photoUrls: string[];

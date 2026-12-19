@@ -16,6 +16,7 @@ import {
   type ActivityExportFreq,
 } from "@/lib/activity-report";
 import {
+  activitiesForStaffScore,
   activityActualValueForIndicator,
   activityInScorePeriod,
   isActivitySourcedIndicator,
@@ -298,8 +299,119 @@ function defaultDisciplineDates() {
   return disciplinePeriodRange(disciplinePeriodFromDate(iso));
 }
 
+const COLLABORATOR_PAGE_SIZE = 8;
+
+function CollaboratorPicker({
+  staff,
+  departments,
+  selectedIds,
+  query,
+  page,
+  onQueryChange,
+  onPageChange,
+  onToggle,
+  hint = "Jika ada kerjasama, kegiatan ini juga dihitung ke KPI karyawan yang dipilih. Bisa lebih dari 1 orang.",
+}: {
+  staff: StaffMember[];
+  departments: Department[];
+  selectedIds: string[];
+  query: string;
+  page: number;
+  onQueryChange: (value: string) => void;
+  onPageChange: (page: number) => void;
+  onToggle: (staffId: string, checked: boolean) => void;
+  hint?: string;
+}) {
+  const totalPages = Math.max(1, Math.ceil(staff.length / COLLABORATOR_PAGE_SIZE));
+  const currentPage = Math.min(Math.max(1, page), totalPages);
+  const start = (currentPage - 1) * COLLABORATOR_PAGE_SIZE;
+  const pageStaff = staff.slice(start, start + COLLABORATOR_PAGE_SIZE);
+
+  return (
+    <div className="space-y-2 rounded-xl border border-line bg-bg-elevated p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm font-medium">
+          Karyawan departemen lain yang terlibat
+        </p>
+        <span className="text-[11px] text-ink-muted">
+          {selectedIds.length} dipilih
+        </span>
+      </div>
+      <p className="text-[11px] text-ink-muted">{hint}</p>
+      <input
+        value={query}
+        onChange={(e) => onQueryChange(e.target.value)}
+        placeholder="Cari nama, NIK, atau departemen"
+        className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm"
+      />
+      <div className="space-y-1.5 rounded-xl border border-line bg-surface px-3 py-2">
+        {pageStaff.length === 0 ? (
+          <p className="text-xs text-ink-muted">
+            Tidak ada karyawan departemen lain.
+          </p>
+        ) : (
+          pageStaff.map((person) => {
+            const dept = departments.find(
+              (item) => item.id === person.departmentId,
+            );
+            return (
+              <label
+                key={person.id}
+                className="flex items-center gap-2 text-sm"
+              >
+                <input
+                  type="checkbox"
+                  checked={selectedIds.includes(person.id)}
+                  onChange={(e) => onToggle(person.id, e.target.checked)}
+                />
+                <span>
+                  {person.name}
+                  {dept ? (
+                    <span className="text-ink-muted"> · {dept.code}</span>
+                  ) : null}
+                </span>
+              </label>
+            );
+          })
+        )}
+      </div>
+      {totalPages > 1 ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[11px] text-ink-muted">
+            Halaman {currentPage} dari {totalPages}
+            {" · "}
+            {start + 1}–{Math.min(start + COLLABORATOR_PAGE_SIZE, staff.length)}{" "}
+            dari {staff.length}
+          </p>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={currentPage <= 1}
+              onClick={() => onPageChange(currentPage - 1)}
+              className="rounded-lg border border-line px-2.5 py-1 text-sm disabled:cursor-not-allowed disabled:opacity-40"
+              aria-label="Halaman sebelumnya"
+            >
+              ‹
+            </button>
+            <button
+              type="button"
+              disabled={currentPage >= totalPages}
+              onClick={() => onPageChange(currentPage + 1)}
+              className="rounded-lg border border-line px-2.5 py-1 text-sm disabled:cursor-not-allowed disabled:opacity-40"
+              aria-label="Halaman berikutnya"
+            >
+              ›
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function DepartmentKpiWorkspace({
   departments,
+  allDepartments = departments,
   functions: initialFunctions,
   projects: initialProjects,
   activities: initialActivities,
@@ -325,6 +437,7 @@ export function DepartmentKpiWorkspace({
   jabatanScoreMethods = {},
 }: {
   departments: Department[];
+  allDepartments?: Department[];
   functions: KpiFunction[];
   projects: KpiProject[];
   activities: KpiActivity[];
@@ -429,6 +542,8 @@ export function DepartmentKpiWorkspace({
   const [error, setError] = useState<string | null>(null);
   const [importNote, setImportNote] = useState<string | null>(null);
   const [assessMessage, setAssessMessage] = useState<string | null>(null);
+  const [recalcMessage, setRecalcMessage] = useState<string | null>(null);
+  const [recalculating, setRecalculating] = useState(false);
   const [saving, setSaving] = useState(false);
   /** Filter skor: all = departemen, atau id staf */
   const [scoreStaffId, setScoreStaffId] = useState<string>("all");
@@ -445,6 +560,15 @@ export function DepartmentKpiWorkspace({
     null,
   );
   const [scoreIndicatorId, setScoreIndicatorId] = useState("");
+  const [collaboratorStaffIds, setCollaboratorStaffIds] = useState<string[]>(
+    [],
+  );
+  const [collaboratorQuery, setCollaboratorQuery] = useState("");
+  const [collaboratorPage, setCollaboratorPage] = useState(1);
+  const [projectCollaboratorStaffIds, setProjectCollaboratorStaffIds] =
+    useState<string[]>([]);
+  const [projectCollaboratorQuery, setProjectCollaboratorQuery] = useState("");
+  const [projectCollaboratorPage, setProjectCollaboratorPage] = useState(1);
   const [scoreRuleOpen, setScoreRuleOpen] = useState(false);
   const [scoreRuleQuery, setScoreRuleQuery] = useState("");
   /** null = tertutup. functionId kosong = semua fungsi departemen ini. */
@@ -472,10 +596,19 @@ export function DepartmentKpiWorkspace({
 
   useEffect(() => {
     setScoreIndicatorId(editingActivity?.scoreIndicatorId ?? "");
+    setCollaboratorStaffIds(editingActivity?.collaboratorStaffIds ?? []);
+    setCollaboratorQuery("");
+    setCollaboratorPage(1);
     setScoreRuleOpen(false);
     setScoreRuleQuery("");
     setRuleView(null);
   }, [deptId, editingActivity]);
+
+  useEffect(() => {
+    setProjectCollaboratorStaffIds(editingProject?.collaboratorStaffIds ?? []);
+    setProjectCollaboratorQuery("");
+    setProjectCollaboratorPage(1);
+  }, [deptId, editingProject]);
 
   const functions = useMemo(
     () =>
@@ -802,12 +935,17 @@ export function DepartmentKpiWorkspace({
       return jabatanScoreMethods[jabatanId] ?? "";
     };
 
-    let activeActs = deptActivities.filter((a) => a.status !== "cancelled");
-    activeActs = activeActs.filter(
-      (a) => !a.assigneeStaffId || !adminStaffSet.has(a.assigneeStaffId),
-    );
-    if (staffFilter) {
-      activeActs = activeActs.filter((a) => a.assigneeStaffId === staffFilter);
+    let activeActs = staffFilter
+      ? activitiesForStaffScore(activities, {
+          staffId: staffFilter,
+          departmentId: deptId,
+          adminStaffIds: adminStaffSet,
+        })
+      : deptActivities.filter((a) => a.status !== "cancelled");
+    if (!staffFilter) {
+      activeActs = activeActs.filter(
+        (a) => !a.assigneeStaffId || !adminStaffSet.has(a.assigneeStaffId),
+      );
     }
     if (scorePeriod !== "all") {
       const [ys, ms] = scorePeriod.split("-").map(Number);
@@ -967,6 +1105,7 @@ export function DepartmentKpiWorkspace({
           ind,
           activityPool,
           deptIndicators,
+          functions,
         );
         if (auto != null) return { actualValue: auto };
         const fromDb = actualMap.get(ind.id);
@@ -977,6 +1116,23 @@ export function DepartmentKpiWorkspace({
           };
         }
         return null;
+      }
+
+      if (activityPool.some((activity) => activity.collaborationScore)) {
+        const fromDb = actualMap.get(ind.id);
+        if (fromDb?.actualValue != null) {
+          return {
+            actualValue: fromDb.actualValue,
+            targetOverride: fromDb.targetOverride,
+          };
+        }
+        const auto = activityActualValueForIndicator(
+          ind,
+          activityPool,
+          deptIndicators,
+          functions,
+        );
+        if (auto != null) return { actualValue: auto };
       }
 
       const a = actualMap.get(ind.id);
@@ -1110,9 +1266,12 @@ export function DepartmentKpiWorkspace({
           );
           const ticketMetrics = ticketMetricsForStaff(sid);
           ticketCountUsed = Math.max(ticketCountUsed, ticketMetrics.ticketCount);
-          const activityPool = periodActs.filter(
-            (a) => a.assigneeStaffId === sid,
-          );
+          const activityPool = activitiesForStaffScore(activities, {
+            staffId: sid,
+            departmentId: deptId,
+            periodLabel: periodForRules,
+            adminStaffIds: adminStaffSet,
+          });
           activityCountUsed = Math.max(activityCountUsed, activityPool.length);
           const sidJabatanId = staffById.get(sid)?.jabatanId;
           const result = computeFunctionScoreFromIndicators(
@@ -1366,7 +1525,9 @@ export function DepartmentKpiWorkspace({
       periodForRules,
     };
   }, [
+    activities,
     deptActivities,
+    deptId,
     functions,
     deptDiscipline,
     deptAssessments,
@@ -1381,6 +1542,52 @@ export function DepartmentKpiWorkspace({
     initialAgents,
     staff,
     jabatanScoreMethods,
+  ]);
+
+  const scoreActivityInfo = useMemo(() => {
+    const inPeriod = (activity: KpiActivity) =>
+      scorePeriod === "all" ||
+      activityInScorePeriod(
+        activity.activityDate,
+        activity.createdAt,
+        scorePeriod,
+      );
+    const visible = (activity: KpiActivity) =>
+      activity.status !== "cancelled" && inPeriod(activity);
+    const deptStaffIds = new Set(kpiDeptStaff.map((member) => member.id));
+
+    if (scoreStaffId !== "all") {
+      return {
+        own: activities.filter(
+          (activity) =>
+            visible(activity) && activity.assigneeStaffId === scoreStaffId,
+        ),
+        collab: activities.filter(
+          (activity) =>
+            visible(activity) &&
+            (activity.collaboratorStaffIds ?? []).includes(scoreStaffId),
+        ),
+      };
+    }
+
+    return {
+      own: deptActivities.filter(visible),
+      collab: activities.filter(
+        (activity) =>
+          visible(activity) &&
+          activity.departmentId !== deptId &&
+          (activity.collaboratorStaffIds ?? []).some((id) =>
+            deptStaffIds.has(id),
+          ),
+      ),
+    };
+  }, [
+    activities,
+    deptActivities,
+    deptId,
+    kpiDeptStaff,
+    scorePeriod,
+    scoreStaffId,
   ]);
 
   const scorePeriods = useMemo(() => {
@@ -1432,12 +1639,12 @@ export function DepartmentKpiWorkspace({
         assigneeIds,
       }),
     );
-    const staffPeriodActs = deptActivities.filter(
-      (a) =>
-        a.status !== "cancelled" &&
-        a.assigneeStaffId === scoreStaffId &&
-        activityInScorePeriod(a.activityDate, a.createdAt, scorePeriod),
-    );
+    const staffPeriodActs = activitiesForStaffScore(activities, {
+      staffId: scoreStaffId,
+      departmentId: deptId,
+      periodLabel: scorePeriod,
+      adminStaffIds: adminStaffSet,
+    });
     for (const ind of deptIndicators) {
       const existing = deptActuals.find(
         (a) =>
@@ -1465,17 +1672,26 @@ export function DepartmentKpiWorkspace({
             : auto != null
               ? String(auto)
               : "";
-      } else if (isActivitySourcedIndicator(ind)) {
+      } else if (
+        isActivitySourcedIndicator(ind) ||
+        staffPeriodActs.some((activity) => activity.collaborationScore)
+      ) {
         const auto = activityActualValueForIndicator(
           ind,
           staffPeriodActs,
           deptIndicators,
+          functions,
         );
-        drafts[ind.id] =
-          auto != null
+        drafts[ind.id] = isActivitySourcedIndicator(ind)
+          ? auto != null
             ? String(auto)
             : existing?.actualValue != null
               ? String(existing.actualValue)
+              : ""
+          : existing?.actualValue != null
+            ? String(existing.actualValue)
+            : auto != null
+              ? String(auto)
               : "";
       } else {
         drafts[ind.id] =
@@ -1521,7 +1737,11 @@ export function DepartmentKpiWorkspace({
     initialItTeam,
     staff,
     managerStaffIds,
+    activities,
     deptActivities,
+    deptId,
+    adminStaffSet,
+    functions,
   ]);
 
   async function saveIndicatorActuals() {
@@ -1631,6 +1851,92 @@ export function DepartmentKpiWorkspace({
     initialFunctions.find((f) => f.id === id)?.name ?? "—";
   const staffName = (id: string | null) =>
     staff.find((s) => s.id === id)?.name ?? "—";
+  const collaboratorLabel = (ids: string[] | undefined) => {
+    const names = (ids ?? [])
+      .map((id) => staffName(id))
+      .filter((name) => name !== "—");
+    return names.length ? names.join(", ") : "";
+  };
+  const otherDeptStaff = staff.filter(
+    (member) =>
+      member.active &&
+      member.departmentId !== deptId &&
+      !adminStaffSet.has(member.id),
+  );
+  const visibleOtherDeptStaff = otherDeptStaff.filter((member) => {
+    const query = collaboratorQuery.trim().toLowerCase();
+    if (!query) return true;
+    const dept = allDepartments.find((item) => item.id === member.departmentId);
+    const hay = `${member.name} ${member.employeeCode} ${dept?.code ?? ""} ${dept?.name ?? ""}`.toLowerCase();
+    return hay.includes(query);
+  });
+  const collaboratorTotalPages = Math.max(
+    1,
+    Math.ceil(visibleOtherDeptStaff.length / COLLABORATOR_PAGE_SIZE),
+  );
+  const collaboratorCurrentPage = Math.min(
+    collaboratorPage,
+    collaboratorTotalPages,
+  );
+
+  function toggleCollaborator(staffId: string, checked: boolean) {
+    setCollaboratorStaffIds((prev) =>
+      checked
+        ? prev.includes(staffId)
+          ? prev
+          : [...prev, staffId]
+        : prev.filter((id) => id !== staffId),
+    );
+  }
+
+  const visibleProjectOtherDeptStaff = otherDeptStaff.filter((member) => {
+    const query = projectCollaboratorQuery.trim().toLowerCase();
+    if (!query) return true;
+    const dept = allDepartments.find((item) => item.id === member.departmentId);
+    const hay = `${member.name} ${member.employeeCode} ${dept?.code ?? ""} ${dept?.name ?? ""}`.toLowerCase();
+    return hay.includes(query);
+  });
+  const projectCollaboratorTotalPages = Math.max(
+    1,
+    Math.ceil(visibleProjectOtherDeptStaff.length / COLLABORATOR_PAGE_SIZE),
+  );
+  const projectCollaboratorCurrentPage = Math.min(
+    projectCollaboratorPage,
+    projectCollaboratorTotalPages,
+  );
+
+  function toggleProjectCollaborator(staffId: string, checked: boolean) {
+    setProjectCollaboratorStaffIds((prev) =>
+      checked
+        ? prev.includes(staffId)
+          ? prev
+          : [...prev, staffId]
+        : prev.filter((id) => id !== staffId),
+    );
+  }
+
+  const activityOwnerStaffId =
+    editingActivity?.assigneeStaffId || sessionUser?.staffId || null;
+  const activityOwnerStaff = activityOwnerStaffId
+    ? staff.find((member) => member.id === activityOwnerStaffId) ?? null
+    : null;
+  const activityOwnerName =
+    activityOwnerStaff?.name || sessionUser?.name || "—";
+  const activityOwnerUsername =
+    !editingActivity || editingActivity.assigneeStaffId === sessionUser?.staffId
+      ? sessionUser?.username
+      : undefined;
+  const projectOwnerStaffId =
+    editingProject?.ownerStaffId || sessionUser?.staffId || null;
+  const projectOwnerStaff = projectOwnerStaffId
+    ? staff.find((member) => member.id === projectOwnerStaffId) ?? null
+    : null;
+  const projectOwnerName =
+    projectOwnerStaff?.name || sessionUser?.name || "—";
+  const projectOwnerUsername =
+    !editingProject || editingProject.ownerStaffId === sessionUser?.staffId
+      ? sessionUser?.username
+      : undefined;
 
   /** Project terkunci jika sudah ada kegiatan berjalan/selesai */
   function isProjectLocked(projectId: string) {
@@ -1698,7 +2004,9 @@ export function DepartmentKpiWorkspace({
         kpiFunctionId: fd.get("kpiFunctionId") || null,
         description: fd.get("description"),
         status: fd.get("status"),
-        ownerStaffId: fd.get("ownerStaffId") || null,
+        ownerStaffId:
+          editingProject?.ownerStaffId || sessionUser?.staffId || null,
+        collaboratorStaffIds: projectCollaboratorStaffIds,
         startDate: fd.get("startDate") || null,
         endDate: fd.get("endDate") || null,
         progressPercent: fd.get("progressPercent"),
@@ -1718,6 +2026,9 @@ export function DepartmentKpiWorkspace({
     } else {
       setProjects((prev) => [data.project, ...prev]);
     }
+    setProjectCollaboratorStaffIds([]);
+    setProjectCollaboratorQuery("");
+    setProjectCollaboratorPage(1);
     (e.target as HTMLFormElement).reset();
     router.refresh();
   }
@@ -1901,6 +2212,7 @@ export function DepartmentKpiWorkspace({
         frequency: activityFreq,
         assigneeStaffId:
           editingActivity?.assigneeStaffId || sessionUser?.staffId || null,
+        collaboratorStaffIds,
         activityDate: fd.get("activityDate") || null,
       }),
     });
@@ -1935,6 +2247,9 @@ export function DepartmentKpiWorkspace({
     }
     clearPendingUploads();
     setScoreIndicatorId("");
+    setCollaboratorStaffIds([]);
+    setCollaboratorQuery("");
+    setCollaboratorPage(1);
     (e.target as HTMLFormElement).reset();
     setSaving(false);
     router.refresh();
@@ -1965,6 +2280,7 @@ export function DepartmentKpiWorkspace({
           editingActivity?.assigneeStaffId ||
           sessionUser?.staffId ||
           null,
+        collaboratorStaffIds,
         activityDate: detail.tanggal || null,
         detail,
       }),
@@ -1984,6 +2300,9 @@ export function DepartmentKpiWorkspace({
     } else {
       setActivities((prev) => [activity, ...prev]);
     }
+    setCollaboratorStaffIds([]);
+    setCollaboratorQuery("");
+    setCollaboratorPage(1);
     router.refresh();
   }
 
@@ -2129,6 +2448,34 @@ export function DepartmentKpiWorkspace({
       setError("Koneksi gagal / server error. Coba lagi.");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function recalculateScores() {
+    setRecalculating(true);
+    setError(null);
+    setRecalcMessage(null);
+    try {
+      const res = await fetch("/api/kpi/recalculate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.error || "Gagal menghitung ulang skor KPI");
+        return;
+      }
+      const items = Number(data.itemsWritten || 0);
+      const staffCount = Number(data.staffSynced || 0);
+      setRecalcMessage(
+        `Skor KPI dihitung ulang. ${staffCount} karyawan · ${items} capaian diperbarui.`,
+      );
+      router.refresh();
+    } catch {
+      setError("Koneksi gagal / server error. Coba lagi.");
+    } finally {
+      setRecalculating(false);
     }
   }
 
@@ -2285,6 +2632,15 @@ export function DepartmentKpiWorkspace({
                     </dd>
                   </div>
                   <div>
+                    <dt className="text-xs text-ink-muted">
+                      Karyawan departemen lain
+                    </dt>
+                    <dd className="font-medium">
+                      {collaboratorLabel(viewingProject.collaboratorStaffIds) ||
+                        "—"}
+                    </dd>
+                  </div>
+                  <div>
                     <dt className="text-xs text-ink-muted">Jadwal</dt>
                     <dd className="font-medium">
                       {viewingProject.startDate
@@ -2375,6 +2731,19 @@ export function DepartmentKpiWorkspace({
                     ? "Edit project / rencana kerja"
                     : "Tambah project / rencana kerja"}
                 </h3>
+                <label className="block space-y-1">
+                  <span className="text-xs text-ink-muted">Nama karyawan</span>
+                  <input
+                    disabled
+                    tabIndex={-1}
+                    value={
+                      projectOwnerUsername
+                        ? `${projectOwnerName} (${projectOwnerUsername})`
+                        : projectOwnerName
+                    }
+                    className="w-full cursor-not-allowed rounded-xl border border-line bg-bg-elevated px-3 py-2 text-sm text-ink-muted opacity-60"
+                  />
+                </label>
                 <input
                   name="title"
                   required
@@ -2437,18 +2806,20 @@ export function DepartmentKpiWorkspace({
                     className="rounded-xl border border-line bg-bg-elevated px-3 py-2"
                   />
                 </div>
-                <select
-                  name="ownerStaffId"
-                  defaultValue={editingProject?.ownerStaffId ?? ""}
-                  className="w-full rounded-xl border border-line bg-bg-elevated px-3 py-2"
-                >
-                  <option value="">Owner (opsional)</option>
-                  {deptStaff.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
+                <CollaboratorPicker
+                  staff={visibleProjectOtherDeptStaff}
+                  departments={allDepartments}
+                  selectedIds={projectCollaboratorStaffIds}
+                  query={projectCollaboratorQuery}
+                  page={projectCollaboratorCurrentPage}
+                  hint="Jika ada kerjasama, project ini juga dihitung ke KPI karyawan yang dipilih. Bisa lebih dari 1 orang."
+                  onQueryChange={(value) => {
+                    setProjectCollaboratorQuery(value);
+                    setProjectCollaboratorPage(1);
+                  }}
+                  onPageChange={setProjectCollaboratorPage}
+                  onToggle={toggleProjectCollaborator}
+                />
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="submit"
@@ -2533,6 +2904,9 @@ export function DepartmentKpiWorkspace({
                           <p className="mt-1 text-xs text-ink-muted">
                             {PROJECT_STATUS[p.status]} · {p.progressPercent}% ·{" "}
                             {fnName(p.kpiFunctionId)}
+                            {collaboratorLabel(p.collaboratorStaffIds)
+                              ? ` · terlibat: ${collaboratorLabel(p.collaboratorStaffIds)}`
+                              : ""}
                           </p>
                           {locked ? (
                             <p className="mt-1 text-[11px] text-ink-muted">
@@ -2720,6 +3094,9 @@ export function DepartmentKpiWorkspace({
                         </td>
                         <td className="py-2 pr-2">
                           {staffName(a.assigneeStaffId)}
+                          {collaboratorLabel(a.collaboratorStaffIds)
+                            ? ` · ${collaboratorLabel(a.collaboratorStaffIds)}`
+                            : ""}
                         </td>
                         <td className="py-2 pr-2 text-ink-muted">
                           {fnName(a.kpiFunctionId)}
@@ -2735,10 +3112,12 @@ export function DepartmentKpiWorkspace({
             {currentDept?.code === "MKT" &&
             activityFreq === "daily" &&
             (!editingActivity || editingActivity.detail) ? (
+              <div className="space-y-3">
               <DailyReportForm
                 key={editingActivity?.id ?? "new-mkt-report"}
                 kinds={["sales", "marketing"]}
                 staff={deptStaff}
+                defaultNama={activityOwnerName === "—" ? "" : activityOwnerName}
                 initial={editingActivity?.detail ?? null}
                 saving={saving}
                 showCancel={Boolean(editingActivity)}
@@ -2750,6 +3129,20 @@ export function DepartmentKpiWorkspace({
                   void saveDailyReport(detail, assigneeStaffId)
                 }
               />
+              <CollaboratorPicker
+                staff={visibleOtherDeptStaff}
+                departments={allDepartments}
+                selectedIds={collaboratorStaffIds}
+                query={collaboratorQuery}
+                page={collaboratorCurrentPage}
+                onQueryChange={(value) => {
+                  setCollaboratorQuery(value);
+                  setCollaboratorPage(1);
+                }}
+                onPageChange={setCollaboratorPage}
+                onToggle={toggleCollaborator}
+              />
+              </div>
             ) : (
             <form
               key={`${editingActivity?.id ?? "new-activity"}-${activityFreq}-${deptId}`}
@@ -2761,6 +3154,19 @@ export function DepartmentKpiWorkspace({
                   ? `Edit kegiatan ${ACTIVITY_FREQUENCY[activityFreq].toLowerCase()}`
                   : `Tambah kegiatan ${ACTIVITY_FREQUENCY[activityFreq].toLowerCase()}`}
               </h3>
+              <label className="block space-y-1">
+                <span className="text-xs text-ink-muted">Nama karyawan</span>
+                <input
+                  disabled
+                  tabIndex={-1}
+                  value={
+                    activityOwnerUsername
+                      ? `${activityOwnerName} (${activityOwnerUsername})`
+                      : activityOwnerName
+                  }
+                  className="w-full cursor-not-allowed rounded-xl border border-line bg-bg-elevated px-3 py-2 text-sm text-ink-muted opacity-60"
+                />
+              </label>
               <input
                 name="title"
                 required
@@ -2799,6 +3205,19 @@ export function DepartmentKpiWorkspace({
                   </button>
                 ) : null}
               </div>
+              <CollaboratorPicker
+                staff={visibleOtherDeptStaff}
+                departments={allDepartments}
+                selectedIds={collaboratorStaffIds}
+                query={collaboratorQuery}
+                page={collaboratorCurrentPage}
+                onQueryChange={(value) => {
+                  setCollaboratorQuery(value);
+                  setCollaboratorPage(1);
+                }}
+                onPageChange={setCollaboratorPage}
+                onToggle={toggleCollaborator}
+              />
               {hasActivityField(currentDept, "project") ? (
                 <select
                   name="projectId"
@@ -2969,6 +3388,9 @@ export function DepartmentKpiWorkspace({
                     onClick={() => {
                       setEditingActivity(null);
                       setScoreIndicatorId("");
+                      setCollaboratorStaffIds([]);
+                      setCollaboratorQuery("");
+                      setCollaboratorPage(1);
                       clearPendingUploads();
                     }}
                     className="rounded-xl border border-line px-4 py-2 text-sm"
@@ -3057,6 +3479,9 @@ export function DepartmentKpiWorkspace({
                               : ""}{" "}
                             ·{" "}
                             {staffName(a.assigneeStaffId)}
+                            {collaboratorLabel(a.collaboratorStaffIds)
+                              ? ` · terlibat: ${collaboratorLabel(a.collaboratorStaffIds)}`
+                              : ""}
                             {a.activityDate
                               ? ` · ${new Date(a.activityDate).toLocaleDateString("id-ID")}`
                               : ""}
@@ -3155,12 +3580,25 @@ export function DepartmentKpiWorkspace({
                     >
                       Lihat aturan skor departemen
                     </button>
+                    <button
+                      type="button"
+                      disabled={recalculating}
+                      onClick={() => void recalculateScores()}
+                      className="rounded-lg bg-brand px-2.5 py-1 text-xs font-medium text-white disabled:opacity-60"
+                    >
+                      {recalculating ? "Menghitung ulang..." : "Hitung ulang skor"}
+                    </button>
                   </div>
                   <p className="mt-1 text-xs text-ink-muted">
                     {hasScoreRules
                       ? "Prioritas: capaian indikator (absensi, tiket, dan kegiatan otomatis) → penilaian manual → rata-rata kegiatan fungsi."
-                      : "Filter per departemen & karyawan. Penilaian manual dipakai jika ada; selain itu kegiatan (Selesai 100% · Berjalan 50%) / absensi."}
+                      : "Filter per departemen & karyawan. Penilaian manual dipakai jika ada; selain itu kegiatan (Selesai 100% · Berjalan 50%) / absensi."}{" "}
+                    Skor sudah dihitung otomatis saat data berubah. Tombol ini
+                    menghitung ulang sekarang jika ada perubahan yang belum masuk.
                   </p>
+                  {recalcMessage ? (
+                    <p className="mt-1 text-xs text-brand">{recalcMessage}</p>
+                  ) : null}
                 </div>
                 <div className="text-right">
                   <p className="text-xs text-ink-muted">
@@ -3259,6 +3697,97 @@ export function DepartmentKpiWorkspace({
                     ))}
                   </select>
                 </label>
+              </div>
+
+              <div className="mt-3 grid gap-3 lg:grid-cols-2">
+                <div className="rounded-xl border border-line bg-surface p-3">
+                  <p className="text-sm font-semibold">
+                    Kegiatan{" "}
+                    {scoreStaffId === "all"
+                      ? "departemen"
+                      : kpiDeptStaff.find((member) => member.id === scoreStaffId)
+                          ?.name || "karyawan"}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-ink-muted">
+                    Kegiatan yang menjadi PIC. Selesai 100%, berjalan 50%.
+                  </p>
+                  {scoreActivityInfo.own.length === 0 ? (
+                    <p className="mt-2 text-xs text-ink-muted">
+                      Belum ada kegiatan pada filter ini.
+                    </p>
+                  ) : (
+                    <ul className="mt-2 max-h-56 space-y-2 overflow-y-auto">
+                      {scoreActivityInfo.own.map((activity) => (
+                        <li key={activity.id}>
+                          <Link
+                            href={`/kpi/activities/${activity.id}`}
+                            className="block rounded-lg border border-line px-3 py-2 hover:border-brand"
+                          >
+                            <p className="text-sm font-medium">{activity.title}</p>
+                            <p className="mt-0.5 text-[11px] text-ink-muted">
+                              {ACTIVITY_STATUS[activity.status]}
+                              {activity.activityDate
+                                ? ` · ${new Date(activity.activityDate).toLocaleDateString("id-ID")}`
+                                : ""}
+                              {` · PIC ${staffName(activity.assigneeStaffId)}`}
+                              {collaboratorLabel(activity.collaboratorStaffIds)
+                                ? ` · terlibat: ${collaboratorLabel(activity.collaboratorStaffIds)}`
+                                : ""}
+                            </p>
+                          </Link>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+                <div className="rounded-xl border border-line bg-surface p-3">
+                  <p className="text-sm font-semibold">
+                    Kerjasama dengan karyawan departemen lain
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-ink-muted">
+                    Kegiatan departemen lain yang melibatkan{" "}
+                    {scoreStaffId === "all"
+                      ? "karyawan departemen ini"
+                      : "karyawan ini"}
+                    . Capaiannya ikut dihitung ke KPI.
+                  </p>
+                  {scoreActivityInfo.collab.length === 0 ? (
+                    <p className="mt-2 text-xs text-ink-muted">
+                      Belum ada kerjasama pada filter ini.
+                    </p>
+                  ) : (
+                    <ul className="mt-2 max-h-56 space-y-2 overflow-y-auto">
+                      {scoreActivityInfo.collab.map((activity) => {
+                        const dept = allDepartments.find(
+                          (item) => item.id === activity.departmentId,
+                        );
+                        return (
+                          <li key={activity.id}>
+                            <Link
+                              href={`/kpi/activities/${activity.id}`}
+                              className="block rounded-lg border border-line px-3 py-2 hover:border-brand"
+                            >
+                              <p className="text-sm font-medium">
+                                {activity.title}
+                              </p>
+                              <p className="mt-0.5 text-[11px] text-ink-muted">
+                                {dept ? `${dept.code} · ` : ""}
+                                {ACTIVITY_STATUS[activity.status]}
+                                {activity.activityDate
+                                  ? ` · ${new Date(activity.activityDate).toLocaleDateString("id-ID")}`
+                                  : ""}
+                                {` · PIC ${staffName(activity.assigneeStaffId)}`}
+                                {collaboratorLabel(activity.collaboratorStaffIds)
+                                  ? ` · terlibat: ${collaboratorLabel(activity.collaboratorStaffIds)}`
+                                  : ""}
+                              </p>
+                            </Link>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
               </div>
 
               {hasScoreRules && !canInputActuals ? (

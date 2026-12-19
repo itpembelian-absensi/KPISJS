@@ -39,6 +39,7 @@ type ProjectRow = {
   description: string;
   status: string;
   owner_staff_id: string | null;
+  collaborator_staff_ids_json?: string | null;
   start_date: string | null;
   end_date: string | null;
   progress_percent: number;
@@ -57,6 +58,7 @@ type ActivityRow = {
   status: string;
   frequency?: string | null;
   assignee_staff_id: string | null;
+  collaborator_staff_ids_json?: string | null;
   activity_date: string | null;
   photo_urls_json?: string | null;
   document_urls_json?: string | null;
@@ -89,6 +91,9 @@ function mapProject(row: ProjectRow): KpiProject {
     description: row.description,
     status: row.status as KpiProjectStatus,
     ownerStaffId: row.owner_staff_id,
+    collaboratorStaffIds: parseCollaboratorStaffIds(
+      row.collaborator_staff_ids_json,
+    ),
     startDate: row.start_date,
     endDate: row.end_date,
     progressPercent: Number(row.progress_percent),
@@ -103,6 +108,27 @@ function parsePhotoUrls(raw: string | null | undefined): string[] {
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     return parsed.filter((u): u is string => typeof u === "string" && u.length > 0);
+  } catch {
+    return [];
+  }
+}
+
+export function parseCollaboratorStaffIds(
+  raw: string | string[] | null | undefined,
+): string[] {
+  if (Array.isArray(raw)) {
+    const ids: string[] = [];
+    for (const item of raw) {
+      const id = String(item).trim();
+      if (id && !ids.includes(id)) ids.push(id);
+    }
+    return ids;
+  }
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parseCollaboratorStaffIds(parsed.map((item) => String(item)));
   } catch {
     return [];
   }
@@ -155,6 +181,9 @@ function mapActivity(row: ActivityRow): KpiActivity {
     status: row.status as KpiActivityStatus,
     frequency: normalizeFrequency(row.frequency),
     assigneeStaffId: row.assignee_staff_id,
+    collaboratorStaffIds: parseCollaboratorStaffIds(
+      row.collaborator_staff_ids_json,
+    ),
     activityDate: row.activity_date,
     photoUrls: parsePhotoUrls(row.photo_urls_json),
     documents: parseDocuments(row.document_urls_json),
@@ -248,11 +277,16 @@ export function upsertKpiProject(
       .prepare("SELECT * FROM kpi_projects WHERE id = ?")
       .get(input.id) as ProjectRow | undefined;
     if (!existing) return { error: "Project tidak ditemukan" };
+    const collaboratorStaffIds =
+      input.collaboratorStaffIds === undefined
+        ? parseCollaboratorStaffIds(existing.collaborator_staff_ids_json)
+        : parseCollaboratorStaffIds(input.collaboratorStaffIds);
     getDb()
       .prepare(
         `UPDATE kpi_projects SET
           department_id = ?, kpi_function_id = ?, title = ?, description = ?,
-          status = ?, owner_staff_id = ?, start_date = ?, end_date = ?,
+          status = ?, owner_staff_id = ?, collaborator_staff_ids_json = ?,
+          start_date = ?, end_date = ?,
           progress_percent = ?, updated_at = ?
          WHERE id = ?`,
       )
@@ -263,6 +297,7 @@ export function upsertKpiProject(
         input.description ?? existing.description,
         input.status ?? existing.status,
         input.ownerStaffId ?? null,
+        JSON.stringify(collaboratorStaffIds),
         input.startDate ?? null,
         input.endDate ?? null,
         Number(input.progressPercent ?? existing.progress_percent),
@@ -288,6 +323,7 @@ export function upsertKpiProject(
     description: input.description ?? "",
     status: input.status ?? "planned",
     ownerStaffId: input.ownerStaffId ?? null,
+    collaboratorStaffIds: parseCollaboratorStaffIds(input.collaboratorStaffIds),
     startDate: input.startDate ?? null,
     endDate: input.endDate ?? null,
     progressPercent: Number(input.progressPercent ?? 0),
@@ -299,8 +335,9 @@ export function upsertKpiProject(
     .prepare(
       `INSERT INTO kpi_projects (
         id, code, department_id, kpi_function_id, title, description, status,
-        owner_staff_id, start_date, end_date, progress_percent, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        owner_staff_id, collaborator_staff_ids_json, start_date, end_date,
+        progress_percent, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       project.id,
@@ -311,6 +348,7 @@ export function upsertKpiProject(
       project.description,
       project.status,
       project.ownerStaffId,
+      JSON.stringify(project.collaboratorStaffIds),
       project.startDate,
       project.endDate,
       project.progressPercent,
@@ -376,12 +414,17 @@ export function upsertKpiActivity(
     const frequency = normalizeFrequency(
       input.frequency ?? existing.frequency,
     );
+    const collaboratorStaffIds =
+      input.collaboratorStaffIds === undefined
+        ? parseCollaboratorStaffIds(existing.collaborator_staff_ids_json)
+        : parseCollaboratorStaffIds(input.collaboratorStaffIds);
     getDb()
       .prepare(
         `UPDATE kpi_activities SET
           department_id = ?, project_id = ?, kpi_function_id = ?,
           score_indicator_id = ?, title = ?,
           description = ?, status = ?, frequency = ?, assignee_staff_id = ?,
+          collaborator_staff_ids_json = ?,
           activity_date = ?, detail_json = ?, updated_at = ?
          WHERE id = ?`,
       )
@@ -395,6 +438,7 @@ export function upsertKpiActivity(
         input.status ?? existing.status,
         frequency,
         input.assigneeStaffId ?? null,
+        JSON.stringify(collaboratorStaffIds),
         input.activityDate ?? null,
         input.detail === undefined
           ? (existing.detail_json ?? null)
@@ -422,6 +466,7 @@ export function upsertKpiActivity(
     status: input.status ?? "in_progress",
     frequency: normalizeFrequency(input.frequency),
     assigneeStaffId: input.assigneeStaffId ?? null,
+    collaboratorStaffIds: parseCollaboratorStaffIds(input.collaboratorStaffIds),
     activityDate: input.activityDate ?? now.slice(0, 10),
     photoUrls: [],
     documents: [],
@@ -435,9 +480,10 @@ export function upsertKpiActivity(
       `INSERT INTO kpi_activities (
         id, department_id, project_id, kpi_function_id, score_indicator_id,
         title, description,
-        status, frequency, assignee_staff_id, activity_date, photo_urls_json,
+        status, frequency, assignee_staff_id, collaborator_staff_ids_json,
+        activity_date, photo_urls_json,
         document_urls_json, detail_json, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       activity.id,
@@ -450,6 +496,7 @@ export function upsertKpiActivity(
       activity.status,
       activity.frequency,
       activity.assigneeStaffId,
+      JSON.stringify(activity.collaboratorStaffIds),
       activity.activityDate,
       "[]",
       "[]",

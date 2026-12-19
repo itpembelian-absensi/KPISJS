@@ -6,10 +6,12 @@ import {
   isStaffDeptKpiLimited,
   SESSION_COOKIE,
 } from "@/lib/auth";
-import { getUserBySessionToken } from "@/lib/store";
+import { getUserBySessionToken, listStaff } from "@/lib/store";
 import {
   deleteKpiProject,
+  getKpiProject,
   listKpiProjects,
+  parseCollaboratorStaffIds,
   upsertKpiProject,
 } from "@/lib/kpi-ops";
 import type { KpiProjectStatus, SessionUser } from "@/lib/types";
@@ -25,6 +27,38 @@ function requireDeptKpi(req: NextRequest) {
     return { error: NextResponse.json({ error: "Forbidden" }, { status: 403 }) };
   }
   return { user };
+}
+
+function normalizeCollaborators(
+  raw: unknown,
+  departmentId: string,
+  ownerStaffId: string | null,
+  previous: string[] | undefined,
+): { ids: string[] } | { error: string } {
+  if (raw === undefined) {
+    return { ids: previous ?? [] };
+  }
+  if (raw != null && !Array.isArray(raw)) {
+    return { error: "Daftar karyawan terlibat tidak valid" };
+  }
+  const ids = parseCollaboratorStaffIds(
+    Array.isArray(raw) ? raw.map((item) => String(item)) : [],
+  );
+  const staff = listStaff(true);
+  const byId = new Map(staff.map((member) => [member.id, member]));
+  const next: string[] = [];
+  for (const id of ids) {
+    if (ownerStaffId && id === ownerStaffId) continue;
+    const member = byId.get(id);
+    if (!member) {
+      return { error: "Ada karyawan terlibat yang tidak ditemukan" };
+    }
+    if (member.departmentId === departmentId) {
+      return { error: "Karyawan terlibat harus dari departemen lain" };
+    }
+    next.push(id);
+  }
+  return { ids: next };
 }
 
 function assertDeptAccess(user: SessionUser, departmentId: string) {
@@ -81,6 +115,20 @@ export async function POST(req: NextRequest) {
     const departmentId = String(body.departmentId);
     const denied = assertDeptAccess(gate.user, departmentId);
     if (denied) return denied;
+    const ownerStaffId = body.ownerStaffId ? String(body.ownerStaffId) : null;
+    const previous = body.id ? getKpiProject(String(body.id)) : null;
+    const collaboratorResult = normalizeCollaborators(
+      body.collaboratorStaffIds,
+      departmentId,
+      ownerStaffId,
+      previous?.collaboratorStaffIds,
+    );
+    if ("error" in collaboratorResult) {
+      return NextResponse.json(
+        { error: collaboratorResult.error },
+        { status: 400 },
+      );
+    }
     const result = upsertKpiProject({
       id: body.id,
       title: String(body.title),
@@ -88,7 +136,8 @@ export async function POST(req: NextRequest) {
       kpiFunctionId: body.kpiFunctionId || null,
       description: String(body.description || ""),
       status: (body.status || "planned") as KpiProjectStatus,
-      ownerStaffId: body.ownerStaffId || null,
+      ownerStaffId,
+      collaboratorStaffIds: collaboratorResult.ids,
       startDate: body.startDate || null,
       endDate: body.endDate || null,
       progressPercent: Number(body.progressPercent ?? 0),

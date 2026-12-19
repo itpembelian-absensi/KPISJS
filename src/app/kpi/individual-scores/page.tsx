@@ -59,8 +59,11 @@ export default async function IndividualScoresPage() {
   const assessments = listKpiAssessments().filter((a) =>
     deptIds.has(a.departmentId),
   );
-  const activities = listKpiActivities().filter((a) =>
-    deptIds.has(a.departmentId),
+  const staffIds = new Set(staff.map((member) => member.id));
+  const activities = listKpiActivities().filter(
+    (activity) =>
+      deptIds.has(activity.departmentId) ||
+      (activity.collaboratorStaffIds ?? []).some((id) => staffIds.has(id)),
   );
   const discipline = listAttendanceSummaries().filter((d) => {
     const s = staff.find((x) => x.id === d.staffId);

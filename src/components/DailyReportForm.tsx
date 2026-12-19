@@ -40,6 +40,7 @@ export function DailyReportForm({
   kinds,
   staff,
   initial,
+  defaultNama = "",
   saving,
   showCancel,
   onCancel,
@@ -48,6 +49,7 @@ export function DailyReportForm({
   kinds: DailyReportKind[];
   staff: StaffMember[];
   initial: DailyReportDetail | null;
+  defaultNama?: string;
   saving: boolean;
   showCancel: boolean;
   onCancel: () => void;
@@ -60,7 +62,7 @@ export function DailyReportForm({
   const [detail, setDetail] = useState<DailyReportDetail>(() =>
     initial && initial.kind === starting
       ? { ...emptyDailyReport(starting), ...initial }
-      : emptyDailyReport(starting),
+      : { ...emptyDailyReport(starting), nama: defaultNama },
   );
 
   function switchKind(next: DailyReportKind) {

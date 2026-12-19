@@ -7,10 +7,12 @@ import {
   SESSION_COOKIE,
 } from "@/lib/auth";
 import type { SessionUser } from "@/lib/types";
-import { getUserBySessionToken } from "@/lib/store";
+import { getUserBySessionToken, listStaff } from "@/lib/store";
 import {
   deleteKpiActivity,
+  getKpiActivity,
   listKpiActivities,
+  parseCollaboratorStaffIds,
   upsertKpiActivity,
 } from "@/lib/kpi-ops";
 import { syncActivityScoreActuals } from "@/lib/kpi-indicator-actuals-ops";
@@ -28,6 +30,51 @@ function requireDeptKpi(req: NextRequest) {
     return { error: NextResponse.json({ error: "Forbidden" }, { status: 403 }) };
   }
   return { user };
+}
+
+function normalizeCollaborators(
+  raw: unknown,
+  departmentId: string,
+  assigneeStaffId: string | null,
+  previous: string[] | undefined,
+): { ids: string[] } | { error: string } {
+  if (raw === undefined) {
+    return { ids: previous ?? [] };
+  }
+  const ids = parseCollaboratorStaffIds(
+    Array.isArray(raw) ? raw.map((item) => String(item)) : [],
+  );
+  if (raw != null && !Array.isArray(raw)) {
+    return { error: "Daftar karyawan terlibat tidak valid" };
+  }
+  const staff = listStaff(true);
+  const byId = new Map(staff.map((member) => [member.id, member]));
+  const next: string[] = [];
+  for (const id of ids) {
+    if (assigneeStaffId && id === assigneeStaffId) continue;
+    const member = byId.get(id);
+    if (!member) {
+      return { error: "Ada karyawan terlibat yang tidak ditemukan" };
+    }
+    if (member.departmentId === departmentId) {
+      return { error: "Karyawan terlibat harus dari departemen lain" };
+    }
+    next.push(id);
+  }
+  return { ids: next };
+}
+
+function collaboratorDepartmentIds(
+  departmentId: string,
+  collaboratorStaffIds: string[],
+): string[] {
+  const ids = new Set<string>([departmentId]);
+  const staff = listStaff(true);
+  for (const staffId of collaboratorStaffIds) {
+    const member = staff.find((item) => item.id === staffId);
+    if (member?.departmentId) ids.add(member.departmentId);
+  }
+  return [...ids];
 }
 
 function assertDeptAccess(user: SessionUser, departmentId: string) {
@@ -78,6 +125,17 @@ export async function POST(req: NextRequest) {
       if ("error" in result) {
         return NextResponse.json({ error: result.error }, { status: 404 });
       }
+      try {
+        const deptIds = collaboratorDepartmentIds(
+          existing.departmentId,
+          existing.collaboratorStaffIds ?? [],
+        );
+        for (const id of deptIds) {
+          syncActivityScoreActuals({ departmentId: id });
+        }
+      } catch (error) {
+        console.error("Skor kegiatan gagal diakumulasi", error);
+      }
       return NextResponse.json({ ok: true });
     }
     if (!body.title || !body.departmentId) {
@@ -103,6 +161,22 @@ export async function POST(req: NextRequest) {
       }
       kpiFunctionId = indicator.kpiFunctionId;
     }
+    const assigneeStaffId = body.assigneeStaffId
+      ? String(body.assigneeStaffId)
+      : null;
+    const previous = body.id ? getKpiActivity(String(body.id)) : null;
+    const collaboratorResult = normalizeCollaborators(
+      body.collaboratorStaffIds,
+      departmentId,
+      assigneeStaffId,
+      previous?.collaboratorStaffIds,
+    );
+    if ("error" in collaboratorResult) {
+      return NextResponse.json(
+        { error: collaboratorResult.error },
+        { status: 400 },
+      );
+    }
     const result = upsertKpiActivity({
       id: body.id,
       title: String(body.title),
@@ -113,7 +187,8 @@ export async function POST(req: NextRequest) {
       description: String(body.description || ""),
       status: (body.status || "in_progress") as KpiActivityStatus,
       frequency: (body.frequency || "daily") as KpiActivityFrequency,
-      assigneeStaffId: body.assigneeStaffId || null,
+      assigneeStaffId,
+      collaboratorStaffIds: collaboratorResult.ids,
       activityDate: body.activityDate || null,
       detail: body.detail ?? undefined,
     });
@@ -121,7 +196,16 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: result.error }, { status: 400 });
     }
     try {
-      syncActivityScoreActuals({ departmentId });
+      const deptIds = collaboratorDepartmentIds(
+        departmentId,
+        [
+          ...(previous?.collaboratorStaffIds ?? []),
+          ...result.collaboratorStaffIds,
+        ],
+      );
+      for (const id of deptIds) {
+        syncActivityScoreActuals({ departmentId: id });
+      }
     } catch (error) {
       console.error("Skor kegiatan gagal diakumulasi", error);
     }

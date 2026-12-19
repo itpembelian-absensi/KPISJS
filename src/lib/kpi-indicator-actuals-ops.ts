@@ -33,7 +33,9 @@ import {
 } from "./discipline-period";
 import { listKpiActivities, upsertKpiAssessment } from "./kpi-ops";
 import {
+  activitiesForStaffScore,
   activityActualValueForIndicator,
+  activityCollaboratorIds,
   activityInScorePeriod,
   activityMetricItemsForIndicators,
   activityPeriodLabels,
@@ -476,12 +478,12 @@ export function scoreStaffPeriodFromIndicators(input: {
   );
   void scope;
 
-  const staffActivities = filterActivitiesForScoreMetrics(
-    input.activities ?? listKpiActivities(input.departmentId),
+  const staffActivities = activitiesForStaffScore(
+    input.activities ?? listKpiActivities(),
     {
+      staffId: input.staffId,
       departmentId: input.departmentId,
       periodLabel: input.periodLabel,
-      assigneeStaffId: input.staffId,
       adminStaffIds: listAdminStaffIds(),
     },
   );
@@ -535,6 +537,7 @@ export function scoreStaffPeriodFromIndicators(input: {
             ind,
             staffActivities,
             indicators,
+            functions,
           );
           if (auto != null) return { actualValue: auto };
           const fromDb = actualMap.get(ind.id);
@@ -545,6 +548,22 @@ export function scoreStaffPeriodFromIndicators(input: {
             };
           }
           return null;
+        }
+        if (staffActivities.some((activity) => activity.collaborationScore)) {
+          const fromDb = actualMap.get(ind.id);
+          if (fromDb?.actualValue != null) {
+            return {
+              actualValue: fromDb.actualValue,
+              targetOverride: fromDb.targetOverride,
+            };
+          }
+          const auto = activityActualValueForIndicator(
+            ind,
+            staffActivities,
+            indicators,
+            functions,
+          );
+          if (auto != null) return { actualValue: auto };
         }
         const a = actualMap.get(ind.id);
         if (!a || a.actualValue == null) return null;
@@ -1114,6 +1133,7 @@ export function syncPengajuanScoreActuals(opts?: { departmentId?: string }): {
       status: row.status === "submitted" ? "in_progress" : "done",
       frequency: "daily",
       assigneeStaffId: row.requester_staff_id,
+      collaboratorStaffIds: [],
       activityDate: row.created_at.slice(0, 10),
       photoUrls: [],
       documents: [],
@@ -1155,15 +1175,17 @@ function syncLinkedScoreActuals(
         ),
       );
       const staffIds = new Set(
-        periodActs
-          .map((activity) => activity.assigneeStaffId)
-          .filter((id): id is string => Boolean(id)),
+        periodActs.flatMap((activity) => [
+          activity.assigneeStaffId,
+          ...activityCollaboratorIds(activity),
+        ]).filter((id): id is string => Boolean(id)),
       );
       for (const staffId of staffIds) {
         if (adminStaffIds.includes(staffId)) continue;
         if (!staff.some((member) => member.id === staffId && member.active)) continue;
-        const staffActs = periodActs.filter(
-          (activity) => activity.assigneeStaffId === staffId,
+        const staffActs = periodActs.filter((activity) =>
+          activity.assigneeStaffId === staffId ||
+          activityCollaboratorIds(activity).includes(staffId),
         );
         const items = activityMetricItemsForIndicators(
           allIndicators,
@@ -1191,6 +1213,32 @@ function syncLinkedScoreActuals(
     }
   }
   return { departments, staffSynced, itemsWritten };
+}
+
+/** Hitung ulang semua sumber skor otomatis, tanpa menunggu jeda semenit. */
+export function recalculateKpiScores(opts?: { departmentId?: string }) {
+  syncMeetingScheduleActuals();
+  syncWorkReportActuals();
+  syncStoredDisciplineToScoreRules();
+  const tickets = syncTicketScoreActuals(
+    opts?.departmentId ? { departmentId: opts.departmentId } : undefined,
+  );
+  const activities = syncActivityScoreActuals(
+    opts?.departmentId ? { departmentId: opts.departmentId } : undefined,
+  );
+  const pengajuan = syncPengajuanScoreActuals(
+    opts?.departmentId ? { departmentId: opts.departmentId } : undefined,
+  );
+  autoScoreSyncAt = Date.now();
+  return {
+    tickets,
+    activities,
+    pengajuan,
+    itemsWritten:
+      tickets.itemsWritten + activities.itemsWritten + pengajuan.itemsWritten,
+    staffSynced:
+      tickets.staffSynced + activities.staffSynced + pengajuan.staffSynced,
+  };
 }
 
 /** Sinkron tiket, kegiatan, pengajuan, dan absensi paling sering sekali semenit. */
@@ -1250,6 +1298,17 @@ export function syncActivityScoreActuals(opts?: {
       departmentId: dept.id,
       adminStaffIds,
     });
+    const deptStaffIds = new Set(
+      staff
+        .filter((member) => member.departmentId === dept.id)
+        .map((member) => member.id),
+    );
+    const collabActivities = activities.filter(
+      (activity) =>
+        activity.departmentId !== dept.id &&
+        activity.status !== "cancelled" &&
+        activityCollaboratorIds(activity).some((id) => deptStaffIds.has(id)),
+    );
     const linkedIds = new Set(
       deptActivities
         .map((activity) => activity.scoreIndicatorId)
@@ -1259,11 +1318,11 @@ export function syncActivityScoreActuals(opts?: {
       (indicator) =>
         isActivitySourcedIndicator(indicator) || linkedIds.has(indicator.id),
     );
-    if (indicators.length === 0) continue;
+    if (indicators.length === 0 && collabActivities.length === 0) continue;
     departments += 1;
     const periodList = opts?.periodLabel
       ? [opts.periodLabel]
-      : activityPeriodLabels(deptActivities);
+      : activityPeriodLabels([...deptActivities, ...collabActivities]);
     if (periodList.length === 0) continue;
 
     const assigneeIds = new Set(
@@ -1287,12 +1346,16 @@ export function syncActivityScoreActuals(opts?: {
       });
 
       for (const member of deptStaff) {
-        const staffActs = periodActs.filter(
-          (a) => a.assigneeStaffId === member.id,
-        );
+        const staffActs = activitiesForStaffScore(activities, {
+          staffId: member.id,
+          departmentId: dept.id,
+          periodLabel,
+          adminStaffIds,
+        });
         const items = activityMetricItemsForIndicators(
           allIndicators,
           staffActs,
+          listKpiFunctions(true, dept.id),
         ).filter((item) => {
           const indicator = allIndicators.find(
             (candidate) => candidate.id === item.indicatorId,

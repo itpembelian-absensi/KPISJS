@@ -97,7 +97,9 @@ export function ScoreGuideClient({
               Skor fungsi = rata-rata nilai kegiatan yang di-link ke fungsi itu
               (kegiatan batal &amp; PIC admin tidak dihitung). Indikator dengan
               sumber Kegiatan (Backup, Patch, dll.) memakai kegiatan yang
-              judulnya relevan, bukan semua kegiatan fungsi.
+              judulnya relevan, bukan semua kegiatan fungsi. Kerjasama dengan
+              karyawan departemen lain ikut dihitung ke KPI karyawan yang
+              terlibat.
             </p>
           </div>
           <div className="rounded-xl border border-line bg-bg-elevated/50 p-3">

@@ -32,9 +32,14 @@ export default async function ProjectDetailPage({
   const project = getKpiProject(id);
   if (!project) notFound();
 
+  const involved =
+    Boolean(user.staffId) &&
+    ((project.collaboratorStaffIds ?? []).includes(user.staffId as string) ||
+      project.ownerStaffId === user.staffId);
   if (
     isStaffDeptKpiLimited(user.role) &&
-    user.departmentId !== project.departmentId
+    user.departmentId !== project.departmentId &&
+    !involved
   ) {
     redirect("/kpi/departments");
   }
@@ -44,9 +49,13 @@ export default async function ProjectDetailPage({
   const kpiFunction = project.kpiFunctionId
     ? listKpiFunctions().find((f) => f.id === project.kpiFunctionId) ?? null
     : null;
+  const staff = listStaff();
   const owner = project.ownerStaffId
-    ? listStaff().find((s) => s.id === project.ownerStaffId) ?? null
+    ? staff.find((s) => s.id === project.ownerStaffId) ?? null
     : null;
+  const collaborators = (project.collaboratorStaffIds ?? [])
+    .map((id) => staff.find((s) => s.id === id) ?? null)
+    .filter((member): member is NonNullable<typeof member> => Boolean(member));
 
   let activities = listKpiActivities(project.departmentId).filter(
     (a) => a.projectId === project.id,
@@ -66,6 +75,7 @@ export default async function ProjectDetailPage({
       department={department}
       kpiFunction={kpiFunction}
       owner={owner}
+      collaborators={collaborators}
       activities={activities}
       backHref={backHref}
     />

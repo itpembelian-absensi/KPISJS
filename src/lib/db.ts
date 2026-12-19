@@ -739,6 +739,21 @@ function createSchema(db: Database.Database) {
   if (!actNames.has("score_indicator_id")) {
     db.exec("ALTER TABLE kpi_activities ADD COLUMN score_indicator_id TEXT");
   }
+  if (!actNames.has("collaborator_staff_ids_json")) {
+    db.exec(
+      "ALTER TABLE kpi_activities ADD COLUMN collaborator_staff_ids_json TEXT NOT NULL DEFAULT '[]'",
+    );
+  }
+
+  const projectCols = db
+    .prepare("PRAGMA table_info(kpi_projects)")
+    .all() as Array<{ name: string }>;
+  const projectNames = new Set(projectCols.map((c) => c.name));
+  if (!projectNames.has("collaborator_staff_ids_json")) {
+    db.exec(
+      "ALTER TABLE kpi_projects ADD COLUMN collaborator_staff_ids_json TEXT NOT NULL DEFAULT '[]'",
+    );
+  }
 
   const deptCols = db
     .prepare("PRAGMA table_info(departments)")

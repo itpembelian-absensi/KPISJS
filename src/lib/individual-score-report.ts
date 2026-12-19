@@ -1,6 +1,6 @@
 import {
+  activitiesForStaffScore,
   activityActualValueForIndicator,
-  activityInScorePeriod,
   activityProgressOf,
   isActivitySourcedIndicator,
 } from "./activity-score-metrics";
@@ -111,12 +111,11 @@ export function computeIndividualScore(input: {
   const actualMap = new Map(staffActuals.map((a) => [a.indicatorId, a]));
   const discScore = discipline?.disciplineScore ?? null;
 
-  const staffActs = activities.filter(
-    (a) =>
-      a.assigneeStaffId === staff.id &&
-      a.status !== "cancelled" &&
-      activityInScorePeriod(a.activityDate, a.createdAt, periodLabel),
-  );
+  const staffActs = activitiesForStaffScore(activities, {
+    staffId: staff.id,
+    departmentId: staff.departmentId,
+    periodLabel,
+  });
 
   const staffPool = allStaff.length > 0 ? allStaff : [staff];
   const { assigneeIds } = assigneeIdsForTicketScore({
@@ -196,6 +195,7 @@ export function computeIndividualScore(input: {
               ind,
               staffActs,
               deptIndicators,
+              functions,
             );
             if (auto != null) return { actualValue: auto };
             const fromDb = actualMap.get(ind.id);
@@ -206,6 +206,22 @@ export function computeIndividualScore(input: {
               };
             }
             return null;
+          }
+          if (staffActs.some((activity) => activity.collaborationScore)) {
+            const fromDb = actualMap.get(ind.id);
+            if (fromDb?.actualValue != null) {
+              return {
+                actualValue: fromDb.actualValue,
+                targetOverride: fromDb.targetOverride,
+              };
+            }
+            const auto = activityActualValueForIndicator(
+              ind,
+              staffActs,
+              deptIndicators,
+              functions,
+            );
+            if (auto != null) return { actualValue: auto };
           }
           const a = actualMap.get(ind.id);
           if (!a || a.actualValue == null) return null;

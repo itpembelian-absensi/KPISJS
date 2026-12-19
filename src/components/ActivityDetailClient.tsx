@@ -239,11 +239,13 @@ export function ActivityDetailClient({
   project,
   kpiFunction,
   assignee,
+  collaborators = [],
 }: {
   activity: KpiActivity;
   project: KpiProject | null;
   kpiFunction: KpiFunction | null;
   assignee: StaffMember | null;
+  collaborators?: StaffMember[];
 }) {
   const router = useRouter();
   const reportDate = activity.detail?.tanggal?.trim() || "";
@@ -300,6 +302,18 @@ export function ActivityDetailClient({
               {assignee
                 ? `${assignee.name} (${assignee.employeeCode})`
                 : activity.detail?.nama?.trim() || "—"}
+            </dd>
+          </div>
+          <div className="sm:col-span-2">
+            <dt className="text-xs text-ink-muted">
+              Karyawan departemen lain yang terlibat
+            </dt>
+            <dd className="mt-0.5 font-medium">
+              {collaborators.length
+                ? collaborators
+                    .map((member) => `${member.name} (${member.employeeCode})`)
+                    .join(", ")
+                : "—"}
             </dd>
           </div>
           <div className="sm:col-span-2">

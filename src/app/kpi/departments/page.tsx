@@ -98,12 +98,35 @@ export default async function DepartmentKpiPage() {
       >
         <DepartmentKpiWorkspace
           departments={departments}
+          allDepartments={allDepartments}
           functions={listKpiFunctions(true)}
           projects={
-            staffLimited ? listKpiProjects(deptId) : listKpiProjects()
+            staffLimited
+              ? listKpiProjects().filter(
+                  (project) =>
+                    project.departmentId === deptId ||
+                    Boolean(
+                      user.staffId &&
+                        (project.collaboratorStaffIds ?? []).includes(
+                          user.staffId,
+                        ),
+                    ),
+                )
+              : listKpiProjects()
           }
           activities={
-            staffLimited ? listKpiActivities(deptId) : listKpiActivities()
+            staffLimited
+              ? listKpiActivities().filter(
+                  (activity) =>
+                    activity.departmentId === deptId ||
+                    Boolean(
+                      user.staffId &&
+                        (activity.collaboratorStaffIds ?? []).includes(
+                          user.staffId,
+                        ),
+                    ),
+                )
+              : listKpiActivities()
           }
           initialWaReports={
             listKpiWaReports(staffLimited ? deptId : undefined, undefined, user)
