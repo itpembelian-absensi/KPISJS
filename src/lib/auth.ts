@@ -568,6 +568,12 @@ export const NAV_ENTRIES: NavEntry[] = [
           hint: "Nama sales untuk data customer",
           roles: ["admin", "it_staff"],
         },
+        {
+          href: "/master/entities",
+          label: "Master Entity",
+          hint: "Nama company untuk form kegiatan",
+          roles: ["admin", "it_staff"],
+        },
       ],
     },
   },

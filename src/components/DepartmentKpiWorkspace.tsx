@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, Fragment, useEffect, useMemo, useState } from "react";
+import { FormEvent, Fragment, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ActivityPhotoSlider } from "@/components/ActivityPhotoSlider";
@@ -12,10 +12,16 @@ import { hasActivityField } from "@/lib/activity-fields";
 import { WaReportWorkspace } from "@/components/WaReportWorkspace";
 import {
   activityReportDate,
+  activityReportPersonLabel,
   periodExportLabel,
   progressExportLabel,
 } from "@/lib/activity-report";
-import { activityDisplayTitle } from "@/lib/work-report";
+import {
+  activityCompanyName,
+  activityDisplayTitle,
+  activityRemarkText,
+  composeActivityDescription,
+} from "@/lib/work-report";
 import {
   activitiesForStaffScore,
   activityActualValueForIndicator,
@@ -82,6 +88,7 @@ import type {
   KpiProject,
   KpiScoreIndicator,
   KpiWaReport,
+  MasterEntity,
   StaffMember,
   Ticket,
 } from "@/lib/types";
@@ -240,11 +247,19 @@ function activityReportTitle(title: string) {
 }
 
 function activityRemark(description: string) {
-  return description
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line && !/^perusahaan\s*:/i.test(line))
-    .join("\n");
+  return activityRemarkText(description);
+}
+
+function companyOptions(entities: MasterEntity[], current: string) {
+  const names = entities.map((item) => item.name);
+  const selected = current.trim();
+  if (
+    selected &&
+    !names.some((name) => name.toLowerCase() === selected.toLowerCase())
+  ) {
+    names.unshift(selected);
+  }
+  return names;
 }
 
 function printReportGroups(items: KpiActivity[]) {
@@ -461,7 +476,7 @@ function CollaboratorPicker({
               type="button"
               disabled={currentPage <= 1}
               onClick={() => onPageChange(currentPage - 1)}
-              className="rounded-lg border border-line px-2.5 py-1 text-sm disabled:cursor-not-allowed disabled:opacity-40"
+              className="rounded-lg bg-brand px-2.5 py-1 text-sm font-medium text-white hover:bg-brand-deep disabled:cursor-not-allowed disabled:opacity-40"
               aria-label="Halaman sebelumnya"
             >
               ‹
@@ -470,7 +485,7 @@ function CollaboratorPicker({
               type="button"
               disabled={currentPage >= totalPages}
               onClick={() => onPageChange(currentPage + 1)}
-              className="rounded-lg border border-line px-2.5 py-1 text-sm disabled:cursor-not-allowed disabled:opacity-40"
+              className="rounded-lg bg-brand px-2.5 py-1 text-sm font-medium text-white hover:bg-brand-deep disabled:cursor-not-allowed disabled:opacity-40"
               aria-label="Halaman berikutnya"
             >
               ›
@@ -497,6 +512,7 @@ export function DepartmentKpiWorkspace({
   agents: initialAgents = [],
   itTeam: initialItTeam = [],
   staff,
+  entities = [],
   defaultDepartmentId,
   companyName = "PT SAHABAT JAYA SUKSES",
   assessorName,
@@ -524,6 +540,7 @@ export function DepartmentKpiWorkspace({
   agents?: Agent[];
   itTeam?: ItMember[];
   staff: StaffMember[];
+  entities?: MasterEntity[];
   defaultDepartmentId: string;
   companyName?: string;
   assessorName: string;
@@ -554,6 +571,7 @@ export function DepartmentKpiWorkspace({
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const activityFormPushed = useRef(false);
   const [deptId, setDeptId] = useState(
     defaultDepartmentId || departments[0]?.id || "",
   );
@@ -673,7 +691,10 @@ export function DepartmentKpiWorkspace({
     tab === "kegiatan" && searchParams.get("isi") === "1";
 
   useEffect(() => {
-    if (searchParams.get("isi") !== "1") return;
+    if (searchParams.get("isi") !== "1") {
+      activityFormPushed.current = false;
+      return;
+    }
     const editId = searchParams.get("edit");
     if (!editId) {
       setEditingActivity(null);
@@ -749,6 +770,13 @@ export function DepartmentKpiWorkspace({
     return true;
   });
   const printActivities = filteredActivities;
+  const printEmployeeName = activityReportPersonLabel({
+    activities: printActivities,
+    staff,
+    userName: sessionUser?.name || assessorName,
+    staffId: sessionUser?.staffId,
+  });
+  const printUsername = sessionUser?.username || "—";
   const pendingActivityCount = datedActivities.filter((a) =>
     isActivityPending(a.status),
   ).length;
@@ -794,7 +822,13 @@ export function DepartmentKpiWorkspace({
     next.set("isi", "1");
     if (activity) next.set("edit", activity.id);
     else next.delete("edit");
-    router.replace(`/kpi/departments?${next.toString()}`, { scroll: false });
+    const href = `/kpi/departments?${next.toString()}`;
+    if (searchParams.get("isi") === "1") {
+      router.replace(href, { scroll: false });
+    } else {
+      activityFormPushed.current = true;
+      router.push(href, { scroll: false });
+    }
   }
 
   function closeActivityForm() {
@@ -811,6 +845,11 @@ export function DepartmentKpiWorkspace({
     next.delete("edit");
     if (activityProgress !== "all") next.set("progress", activityProgress);
     else next.delete("progress");
+    if (activityFormPushed.current) {
+      activityFormPushed.current = false;
+      router.back();
+      return;
+    }
     router.replace(`/kpi/departments?${next.toString()}`, { scroll: false });
   }
 
@@ -2449,7 +2488,14 @@ export function DepartmentKpiWorkspace({
         projectId: fd.get("projectId") || null,
         kpiFunctionId: fd.get("kpiFunctionId") || null,
         scoreIndicatorId: scoreIndicatorId || null,
-        description: fd.get("description"),
+        description: splitItReport
+          ? composeActivityDescription(
+              String(fd.get("company") || ""),
+              fd.has("remark")
+                ? String(fd.get("remark") || "")
+                : activityRemarkText(editingActivity?.description ?? ""),
+            )
+          : fd.get("description"),
         status: fd.get("status"),
         frequency: activityFreq,
         assigneeStaffId: canPickEmployeeName
@@ -2813,7 +2859,7 @@ export function DepartmentKpiWorkspace({
                 if (t.id === "project" && projectProgress !== "all") {
                   next.set("projectProgress", projectProgress);
                 }
-                router.replace(`/kpi/departments?${next.toString()}`, {
+                router.push(`/kpi/departments?${next.toString()}`, {
                   scroll: false,
                 });
               }}
@@ -3214,7 +3260,7 @@ export function DepartmentKpiWorkspace({
                 <button
                   type="button"
                   onClick={() => closeActivityForm()}
-                  className="rounded-xl border border-line px-3 py-2 text-sm"
+                  className="rounded-xl bg-brand px-3 py-2 text-sm font-medium text-white hover:bg-brand-deep"
                 >
                   Kembali ke daftar
                 </button>
@@ -3297,6 +3343,8 @@ export function DepartmentKpiWorkspace({
               </p>
               <div className="mt-2 space-y-0.5 text-[12px] text-slate-600">
                 <p>Departemen: {deptPrintLabel}</p>
+                <p>Nama karyawan: {printEmployeeName}</p>
+                <p>User: {printUsername}</p>
                 <p>Periode: {periodExportLabel(reportDateFrom, reportDateTo)}</p>
                 <p>Status: {progressExportLabel(activityProgress)}</p>
                 <p>Dicetak: {printedAt || "—"}</p>
@@ -3313,17 +3361,19 @@ export function DepartmentKpiWorkspace({
                     </p>
                     <table className="print-report-table w-full text-left text-[11px]">
                       <colgroup>
-                        <col className="w-[5%]" />
-                        <col className="w-[27%]" />
-                        <col className="w-[28%]" />
-                        <col className="w-[11%]" />
-                        <col className="w-[13%]" />
-                        <col className="w-[16%]" />
+                        <col className="w-[4%]" />
+                        <col className="w-[22%]" />
+                        <col className="w-[10%]" />
+                        <col className="w-[24%]" />
+                        <col className="w-[10%]" />
+                        <col className="w-[12%]" />
+                        <col className="w-[18%]" />
                       </colgroup>
                       <thead>
                         <tr>
                           <th>No</th>
                           <th>Kegiatan</th>
+                          <th>Entity</th>
                           <th>Remark / Deskripsi</th>
                           <th>Status</th>
                           <th>Tanggal</th>
@@ -3336,6 +3386,9 @@ export function DepartmentKpiWorkspace({
                             <td>{i + 1}</td>
                             <td className="font-medium">
                               {activityReportTitle(a.title)}
+                            </td>
+                            <td className="whitespace-nowrap">
+                              {activityCompanyName(a.description) || "—"}
                             </td>
                             <td className="whitespace-pre-wrap text-slate-600">
                               {activityRemark(a.description) || "—"}
@@ -3467,6 +3520,29 @@ export function DepartmentKpiWorkspace({
                 }
                 className="w-full rounded-xl border border-line bg-bg-elevated px-3 py-2"
               />
+              {currentDept?.code === "IT" ? (
+                <select
+                  name="company"
+                  defaultValue={
+                    editingActivity
+                      ? activityCompanyName(editingActivity.description)
+                      : ""
+                  }
+                  className="w-full rounded-xl border border-line bg-bg-elevated px-3 py-2"
+                >
+                  <option value="">Pilih company</option>
+                  {companyOptions(
+                    entities,
+                    editingActivity
+                      ? activityCompanyName(editingActivity.description)
+                      : "",
+                  ).map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
               <div className="space-y-1">
                 <input type="hidden" name="scoreIndicatorId" value={scoreIndicatorId} />
                 <button
@@ -3527,11 +3603,19 @@ export function DepartmentKpiWorkspace({
               ) : null}
               {hasActivityField(currentDept, "description") ? (
                 <textarea
-                  name="description"
+                  name={currentDept?.code === "IT" ? "remark" : "description"}
                   rows={2}
-                  defaultValue={editingActivity?.description ?? ""}
+                  defaultValue={
+                    editingActivity
+                      ? currentDept?.code === "IT"
+                        ? activityRemarkText(editingActivity.description)
+                        : editingActivity.description
+                      : ""
+                  }
                   placeholder={
-                    currentDept?.code === "IT" ? "Remarks" : "Detail kegiatan"
+                    currentDept?.code === "IT"
+                      ? "Remark / Deskripsi"
+                      : "Detail kegiatan"
                   }
                   className="w-full rounded-xl border border-line bg-bg-elevated px-3 py-2"
                 />
@@ -3855,6 +3939,12 @@ export function DepartmentKpiWorkspace({
                               ? ` · ${a.documents.length} dokumen`
                               : ""}
                           </p>
+                          {currentDept?.code === "IT" &&
+                          activityCompanyName(a.description) ? (
+                            <p className="mt-1 text-xs text-ink-muted">
+                              Company: {activityCompanyName(a.description)}
+                            </p>
+                          ) : null}
                           {currentDept?.code === "IT" && activityRemark(a.description) ? (
                             <p className="mt-1 whitespace-pre-wrap text-xs text-ink-muted">
                               Remarks: {activityRemark(a.description)}
@@ -3872,7 +3962,7 @@ export function DepartmentKpiWorkspace({
                               setTab("lapor_wa");
                               const next = new URLSearchParams();
                               next.set("tab", "lapor_wa");
-                              router.replace(`/kpi/departments?${next.toString()}`, {
+                              router.push(`/kpi/departments?${next.toString()}`, {
                                 scroll: false,
                               });
                             }}

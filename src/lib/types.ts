@@ -53,6 +53,14 @@ export interface MasterAssetCategory {
   active: boolean;
 }
 
+/** Nama company / entity yang dipilih di form kegiatan. */
+export interface MasterEntity {
+  id: string;
+  name: string;
+  sortOrder: number;
+  active: boolean;
+}
+
 /** Nama sales yang bisa dipilih di pengajuan customer. */
 export interface MasterSales {
   id: string;

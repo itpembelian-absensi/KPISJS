@@ -7,7 +7,9 @@ import {
   SESSION_COOKIE,
 } from "@/lib/auth";
 import type { SessionUser } from "@/lib/types";
-import { getUserBySessionToken, listStaff } from "@/lib/store";
+import { getDepartment, getUserBySessionToken, listStaff } from "@/lib/store";
+import { findEntityByName } from "@/lib/entity-ops";
+import { activityCompanyName } from "@/lib/work-report";
 import {
   deleteKpiActivity,
   getKpiActivity,
@@ -236,6 +238,23 @@ export async function POST(req: NextRequest) {
         { status: 400 },
       );
     }
+    const description = String(body.description || "");
+    const department = getDepartment(departmentId);
+    if (department?.code === "IT") {
+      const company = activityCompanyName(description);
+      const previousCompany = previous
+        ? activityCompanyName(previous.description)
+        : "";
+      if (company && company.toLowerCase() !== previousCompany.toLowerCase()) {
+        const entity = findEntityByName(company);
+        if (!entity || !entity.active) {
+          return NextResponse.json(
+            { error: "Company harus dipilih dari master entity" },
+            { status: 400 },
+          );
+        }
+      }
+    }
     const result = upsertKpiActivity({
       id: body.id,
       title: String(body.title),
@@ -243,7 +262,7 @@ export async function POST(req: NextRequest) {
       projectId: body.projectId || null,
       kpiFunctionId,
       scoreIndicatorId: scoreIndicatorId || null,
-      description: String(body.description || ""),
+      description,
       status: (body.status || "in_progress") as KpiActivityStatus,
       frequency: (body.frequency || "daily") as KpiActivityFrequency,
       assigneeStaffId,

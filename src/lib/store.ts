@@ -3,6 +3,7 @@ import { SESSION_DAYS } from "./auth";
 import { seedAssetCategoriesIfEmpty, seedAssetCategoryMenuIfMissing } from "./asset-category-ops";
 import { seedJenisDataIfEmpty, seedJenisDataMenuIfMissing } from "./jenis-data-ops";
 import { seedSalesMenuIfMissing } from "./sales-ops";
+import { seedEntitiesIfEmpty, seedEntityMenuIfMissing } from "./entity-ops";
 import { seedMajuGroupsIfEmpty, seedMajuMenuIfMissing } from "./kpi-maju-ops";
 import {
   resolveJabatanId,
@@ -1267,6 +1268,8 @@ function ensureDb() {
   seedJenisDataIfEmpty();
   seedJenisDataMenuIfMissing();
   seedSalesMenuIfMissing();
+  seedEntitiesIfEmpty();
+  seedEntityMenuIfMissing();
   seedMajuGroupsIfEmpty();
   seedMajuMenuIfMissing();
   seedJabatan();

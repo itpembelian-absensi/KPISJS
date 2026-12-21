@@ -48,6 +48,31 @@ export function progressExportLabel(progress: ActivityExportProgress) {
   return "Semua status";
 }
 
+/** Nama karyawan di judul laporan: PIC kegiatan, atau akun yang mencetak. */
+export function activityReportPersonLabel(input: {
+  activities: Array<{ assigneeStaffId: string | null }>;
+  staff: Array<{ id: string; name: string }>;
+  userName: string;
+  staffId?: string | null;
+}) {
+  const ids = Array.from(
+    new Set(
+      input.activities
+        .map((activity) => activity.assigneeStaffId)
+        .filter((id): id is string => Boolean(id)),
+    ),
+  );
+  const names = ids
+    .map((id) => input.staff.find((member) => member.id === id)?.name?.trim() || "")
+    .filter(Boolean);
+  if (names.length === 1) return names[0];
+  if (names.length > 1) return names.join(", ");
+  const self = input.staffId
+    ? input.staff.find((member) => member.id === input.staffId)
+    : null;
+  return self?.name?.trim() || input.userName.trim() || "—";
+}
+
 export function filterActivitiesForExport(
   activities: KpiActivity[],
   progress: ActivityExportProgress,
@@ -123,6 +148,8 @@ export function activityReportSheetRows(
   meta: {
     title: string;
     departmentLabel: string;
+    employeeName: string;
+    username: string;
     periodLabel: string;
     progressLabel: string;
     generatedAt: string;
@@ -131,6 +158,7 @@ export function activityReportSheetRows(
   const header = [
     "No",
     "Judul",
+    "Entity",
     "Remark / Deskripsi",
     "Status",
     "Tanggal",
@@ -153,6 +181,7 @@ export function activityReportSheetRows(
       body.push([
         n,
         r.title,
+        r.companyLabel,
         r.remarkLabel,
         r.statusLabel,
         r.dateLabel,
@@ -171,6 +200,8 @@ export function activityReportSheetRows(
   return [
     [meta.title],
     ["Departemen", meta.departmentLabel],
+    ["Nama karyawan", meta.employeeName],
+    ["User", meta.username],
     ["Periode", meta.periodLabel],
     ["Status", meta.progressLabel],
     ["Dicetak", meta.generatedAt],

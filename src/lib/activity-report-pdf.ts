@@ -59,16 +59,17 @@ type TableColumn = {
 };
 
 const TABLE_COLUMNS: TableColumn[] = [
-  { label: "No", width: 24, value: (_row, index) => String(index + 1) },
-  { label: "Kegiatan", width: 128, value: (row) => row.title },
+  { label: "No", width: 22, value: (_row, index) => String(index + 1) },
+  { label: "Kegiatan", width: 108, value: (row) => row.title },
+  { label: "Entity", width: 48, value: (row) => row.companyLabel },
   {
     label: "Remark / Deskripsi",
-    width: 148,
+    width: 128,
     value: (row) => row.remarkLabel,
   },
-  { label: "Status", width: 58, value: (row) => row.statusLabel },
-  { label: "Tanggal", width: 62, value: (row) => row.dateLabel },
-  { label: "PIC", width: 94, value: (row) => row.picLabel },
+  { label: "Status", width: 54, value: (row) => row.statusLabel },
+  { label: "Tanggal", width: 58, value: (row) => row.dateLabel },
+  { label: "PIC", width: 97, value: (row) => row.picLabel },
 ];
 
 function tableWidth() {
@@ -133,7 +134,7 @@ function drawTableRow(
   for (let i = 0; i < TABLE_COLUMNS.length; i += 1) {
     const col = TABLE_COLUMNS[i];
     doc.rect(x, top, col.width, height).strokeColor("#cbd5e1").stroke();
-    doc.fillColor(i === 2 ? "#475569" : "#0f172a");
+    doc.fillColor(col.label === "Remark / Deskripsi" ? "#475569" : "#0f172a");
     doc.text(values[i], x + 4, top + 4, {
       width: col.width - 8,
       lineGap: 1,
@@ -148,6 +149,8 @@ export async function buildActivityReportPdf(input: {
   groups: ActivityReportGroup[];
   companyName: string;
   departmentLabel: string;
+  employeeName: string;
+  username: string;
   periodLabel: string;
   progressLabel: string;
   generatedAt: string;
@@ -171,6 +174,8 @@ export async function buildActivityReportPdf(input: {
   doc.moveDown(0.35);
   doc.fontSize(10).fillColor("#475569");
   doc.text(`Departemen: ${input.departmentLabel}`);
+  doc.text(`Nama karyawan: ${input.employeeName}`);
+  doc.text(`User: ${input.username}`);
   doc.text(`Periode: ${input.periodLabel}`);
   doc.text(`Status: ${input.progressLabel}`);
   doc.text(`Dicetak: ${input.generatedAt}`);

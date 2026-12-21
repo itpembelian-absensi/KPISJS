@@ -3,7 +3,11 @@
 import { useRouter } from "next/navigation";
 import { ActivityPhotoSlider } from "@/components/ActivityPhotoSlider";
 import { ActivityDocumentList } from "@/components/ActivityDocumentList";
-import { activityDisplayTitle } from "@/lib/work-report";
+import {
+  activityCompanyName,
+  activityDisplayTitle,
+  activityRemarkText,
+} from "@/lib/work-report";
 import type {
   DailyReportDetail,
   KpiActivity,
@@ -328,11 +332,23 @@ export function ActivityDetailClient({
         {activity.detail ? (
           <DailyReportView detail={activity.detail} />
         ) : activity.description ? (
-          <div>
-            <p className="text-xs text-ink-muted">Detail</p>
-            <p className="mt-1 whitespace-pre-wrap text-sm">
-              {activity.description}
-            </p>
+          <div className="space-y-3">
+            {activityCompanyName(activity.description) ? (
+              <div>
+                <p className="text-xs text-ink-muted">Company</p>
+                <p className="mt-1 text-sm">
+                  {activityCompanyName(activity.description)}
+                </p>
+              </div>
+            ) : null}
+            {activityRemarkText(activity.description) ? (
+              <div>
+                <p className="text-xs text-ink-muted">Remark / Deskripsi</p>
+                <p className="mt-1 whitespace-pre-wrap text-sm">
+                  {activityRemarkText(activity.description)}
+                </p>
+              </div>
+            ) : null}
           </div>
         ) : null}
 

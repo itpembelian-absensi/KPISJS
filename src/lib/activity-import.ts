@@ -13,7 +13,13 @@ import {
   summarizeDailyReport,
   WEEKDAYS,
 } from "./daily-report";
+import { findEntityByName } from "./entity-ops";
 import { getDepartment, listKpiFunctions, listStaff } from "./store";
+import {
+  activityCompanyName,
+  activityRemarkText,
+  composeActivityDescription,
+} from "./work-report";
 import type {
   DailyReportDetail,
   DailyReportKind,
@@ -37,6 +43,7 @@ type Col =
   | "no"
   | "title"
   | "company"
+  | "collab"
   | "status"
   | "result"
   | "area"
@@ -118,6 +125,13 @@ function columnKey(header: string): Col | null {
   }
   if (h.startsWith("area")) return "area";
   if (h.includes("company") || h.includes("perusahaan")) return "company";
+  if (
+    h.includes("kerjasama") ||
+    h.includes("dept lain") ||
+    h.includes("departemen lain")
+  ) {
+    return "collab";
+  }
   if (h.startsWith("status")) return "status";
   if (
     h.includes("remark") ||
@@ -248,6 +262,7 @@ type Draft = {
   assigneeName: string;
   functionName: string;
   projectName: string;
+  collaboratorNames?: string;
   detail?: DailyReportDetail | null;
 };
 
@@ -700,6 +715,8 @@ export function parseActivityGrid(
         (columns.pic != null ? cells[columns.pic] ?? "" : "") || personName,
       functionName: columns.fn != null ? cells[columns.fn] ?? "" : "",
       projectName: columns.project != null ? cells[columns.project] ?? "" : "",
+      collaboratorNames:
+        columns.collab != null ? cells[columns.collab] ?? "" : "",
     });
     if (drafts.length > MAX_ROWS) {
       warnings.push(`Hanya ${MAX_ROWS} baris pertama yang dibaca.`);
@@ -1060,8 +1077,10 @@ function saveActivityDrafts(
   frequency: KpiActivityFrequency,
   defaultAssigneeStaffId: string | null,
 ) {
-  const staff = listStaff().filter(
-    (item) => item.active && item.departmentId === department.id,
+  const allStaff = listStaff(true);
+  const staff = allStaff.filter((item) => item.departmentId === department.id);
+  const otherDeptStaff = allStaff.filter(
+    (item) => item.departmentId !== department.id,
   );
   const functions = listKpiFunctions(true, department.id);
   const projects = listKpiProjects(department.id);
@@ -1100,6 +1119,14 @@ function saveActivityDrafts(
         : null);
     const kpiFunction = resolveFunction(functions, draft.functionName, warnings);
     const project = resolveProject(projects, draft.projectName, warnings);
+    const collaboratorStaffIds = resolveCollaborators(
+      otherDeptStaff,
+      staff,
+      draft.collaboratorNames ?? "",
+      assignee?.id ?? null,
+      warnings,
+    );
+    const description = normalizeImportedCompany(draft.description, warnings);
     const key = duplicateKey(draft.title, draft.activityDate, draft.status, frequency);
     const previous = byKey.get(key);
     if ((previous && reportHasContent(previous.detail)) || seen.has(key)) {
@@ -1111,13 +1138,16 @@ function saveActivityDrafts(
       ...(previous ? { id: previous.id } : {}),
       title: draft.title,
       departmentId: department.id,
-      description: draft.description,
+      description,
       status: draft.status,
       frequency,
       activityDate: draft.activityDate,
       assigneeStaffId: assignee?.id ?? null,
       kpiFunctionId: kpiFunction?.id ?? null,
       projectId: project?.id ?? null,
+      ...(collaboratorStaffIds.length > 0 || !previous
+        ? { collaboratorStaffIds }
+        : {}),
       ...(draft.detail ? { detail: draft.detail } : {}),
     });
   }
@@ -1158,6 +1188,75 @@ function duplicateKey(
   frequency: string,
 ): string {
   return `${norm(title)}|${date ?? ""}|${status}|${frequency}`;
+}
+
+function splitCollaboratorNames(raw: string): string[] {
+  return raw
+    .split(/[,;/\n]+|\s+dan\s+/i)
+    .map((part) => part.trim())
+    .filter((part) => part && !isPlaceholder(part));
+}
+
+function matchCollaborator(
+  staff: StaffMember[],
+  raw: string,
+): StaffMember | "ambiguous" | null {
+  const needle = norm(raw);
+  if (!needle) return null;
+  const exact = staff.filter(
+    (item) => norm(item.name) === needle || norm(item.employeeCode) === needle,
+  );
+  if (exact.length === 1) return exact[0];
+  if (exact.length > 1) return "ambiguous";
+  const partial = staff.filter((item) => {
+    const name = norm(item.name);
+    return name.includes(needle) || needle.includes(name);
+  });
+  if (partial.length === 1) return partial[0];
+  if (partial.length > 1) return "ambiguous";
+  return null;
+}
+
+function resolveCollaborators(
+  otherDeptStaff: StaffMember[],
+  departmentStaff: StaffMember[],
+  raw: string,
+  assigneeStaffId: string | null,
+  warnings: string[],
+): string[] {
+  const ids: string[] = [];
+  for (const name of splitCollaboratorNames(raw)) {
+    const found = matchCollaborator(otherDeptStaff, name);
+    if (found === "ambiguous") {
+      const warning = `Kerjasama "${name}" cocok ke lebih dari satu karyawan, dikosongkan. Isi saat edit.`;
+      if (!warnings.includes(warning)) warnings.push(warning);
+      continue;
+    }
+    if (!found) {
+      const sameDept = matchCollaborator(departmentStaff, name);
+      const warning =
+        sameDept && sameDept !== "ambiguous"
+          ? `Kerjasama "${name}" harus karyawan departemen lain, dikosongkan. Isi saat edit.`
+          : `Kerjasama "${name}" tidak ditemukan, dikosongkan. Isi saat edit.`;
+      if (!warnings.includes(warning)) warnings.push(warning);
+      continue;
+    }
+    if (assigneeStaffId && found.id === assigneeStaffId) continue;
+    if (!ids.includes(found.id)) ids.push(found.id);
+  }
+  return ids;
+}
+
+function normalizeImportedCompany(description: string, warnings: string[]) {
+  const company = activityCompanyName(description);
+  if (!company) return description;
+  const entity = findEntityByName(company);
+  if (entity) {
+    return composeActivityDescription(entity.name, activityRemarkText(description));
+  }
+  const warning = `Company "${company}" belum ada di master entity.`;
+  if (!warnings.includes(warning)) warnings.push(warning);
+  return description;
 }
 
 function resolveStaff(
@@ -1260,10 +1359,10 @@ function wisnuItRows(): string[][] {
   return [
     ["Activity Daily Divisi IT"],
     ["Date", ""],
-    ["No", "Activity", "Company", "Status", "Remarks"],
-    ...blank(12, 5),
+    ["No", "Activity", "Company", "Kerjasama Dept Lain", "Status", "Remarks"],
+    ...blank(12, 6),
     ["Pekerjaan Pending"],
-    ...blank(8, 5),
+    ...blank(8, 6),
   ];
 }
 
@@ -1370,6 +1469,7 @@ function guideRows(kind: ActivityTemplateKind): string[][] {
   if (kind === "it") {
     lines.push(
       "Template IT: isi Activity. Company, Status, dan Remarks boleh kosong. Bagian Pekerjaan Pending masuk sebagai kegiatan berjalan.",
+      "Kerjasama Dept Lain diisi nama karyawan departemen lain. Boleh kosong, lalu dilengkapi saat edit kegiatan. Beberapa nama dipisah koma.",
     );
     lines.push(
       "Setiap nomor urut menjadi satu kegiatan. Status Done/Selesai = selesai. Status lain atau kosong mengikuti bagian laporan.",

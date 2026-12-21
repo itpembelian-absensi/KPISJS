@@ -116,6 +116,7 @@ export type WorkReportRow = {
   functionLabel: string;
   projectLabel: string;
   remarkLabel: string;
+  companyLabel: string;
   detailHref: string;
   photoUrls: string[];
   documents: { url: string; name: string }[];
@@ -129,14 +130,34 @@ export function activityDisplayTitle(title: string) {
   return cleaned || title.replace(/^pending\s+/i, "").trim() || title;
 }
 
-export function activityRemarkLabel(description: string) {
-  const text = description
+export function activityCompanyName(description: string) {
+  for (const line of description.split("\n")) {
+    const match = line.trim().match(/^perusahaan\s*:\s*(.*)$/i);
+    if (match) return match[1].trim();
+  }
+  return "";
+}
+
+export function activityRemarkText(description: string) {
+  return description
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line && !/^perusahaan\s*:/i.test(line))
     .join("\n")
     .trim();
-  return text || "—";
+}
+
+export function activityRemarkLabel(description: string) {
+  return activityRemarkText(description) || "—";
+}
+
+export function composeActivityDescription(company: string, remark: string) {
+  const lines: string[] = [];
+  const companyName = company.trim();
+  const remarkText = remark.trim();
+  if (companyName) lines.push(`Perusahaan: ${companyName}`);
+  if (remarkText) lines.push(remarkText);
+  return lines.join("\n");
 }
 
 function deptLabel(departments: Department[], id: string) {
@@ -182,6 +203,7 @@ export function buildActivityRows(
       functionLabel: fn?.name ?? "—",
       projectLabel: project ? `${project.code} — ${project.title}` : "—",
       remarkLabel: activityRemarkLabel(a.description || ""),
+      companyLabel: activityCompanyName(a.description || "") || "—",
       detailHref: `/kpi/activities/${a.id}`,
       photoUrls: a.photoUrls ?? [],
       documents: a.documents ?? [],
@@ -216,6 +238,7 @@ export function buildProjectRows(
       functionLabel: fn?.name ?? "—",
       projectLabel: p.code,
       remarkLabel: activityRemarkLabel(p.description || ""),
+      companyLabel: activityCompanyName(p.description || "") || "—",
       detailHref: `/kpi/projects/${p.id}`,
       photoUrls: [],
       documents: [],

@@ -9,6 +9,7 @@ import {
   listAttendanceSummaries,
 } from "@/lib/attendance-ops";
 import { getCompanyName } from "@/lib/branding";
+import { listEntities } from "@/lib/entity-ops";
 import { requireMenu } from "@/lib/session";
 import {
   listAgents,
@@ -148,6 +149,7 @@ export default async function DepartmentKpiPage() {
           agents={staffLimited ? [] : listAgents()}
           itTeam={staffLimited ? [] : listItTeam(true)}
           staff={listStaff(true)}
+          entities={listEntities(true)}
           defaultDepartmentId={defaultDepartmentId}
           companyName={getCompanyName() || "PT SAHABAT JAYA SUKSES"}
           assessorName={user.name}

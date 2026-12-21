@@ -8,6 +8,7 @@ import {
   SESSION_COOKIE,
 } from "@/lib/auth";
 import {
+  activityReportPersonLabel,
   activityReportSheetRows,
   buildActivityReportGroups,
   filterActivitiesForExport,
@@ -111,12 +112,21 @@ export async function GET(req: NextRequest) {
   const progressText = progressExportLabel(progress);
   const generatedAt = generatedAtLabel();
   const progressKey = progress;
+  const employeeName = activityReportPersonLabel({
+    activities,
+    staff,
+    userName: user.name,
+    staffId: user.staffId,
+  });
+  const username = user.username || "—";
 
   if (format === "pdf") {
     const buffer = await buildActivityReportPdf({
       groups,
       companyName: getCompanyName() || "PT SAHABAT JAYA SUKSES",
       departmentLabel: deptText,
+      employeeName,
+      username,
       periodLabel: periodText,
       progressLabel: progressText,
       generatedAt,
@@ -137,6 +147,8 @@ export async function GET(req: NextRequest) {
       activityReportSheetRows(groups, {
         title: "Laporan Kegiatan",
         departmentLabel: deptText,
+        employeeName,
+        username,
         periodLabel: periodText,
         progressLabel: progressText,
         generatedAt,
@@ -168,6 +180,7 @@ export async function GET(req: NextRequest) {
       [
         "No",
         "Judul",
+        "Entity",
         "Remark / Deskripsi",
         "Status",
         "Tanggal",
@@ -181,6 +194,7 @@ export async function GET(req: NextRequest) {
         ? g.rows.map((r, i) => [
             i + 1,
             r.title,
+            r.companyLabel,
             r.remarkLabel,
             r.statusLabel,
             r.dateLabel,
@@ -192,7 +206,7 @@ export async function GET(req: NextRequest) {
               ? r.documents.map((d) => d.name).join("; ")
               : "",
           ])
-        : [["", "(belum ada kegiatan)", "", "", "", "", "", "", "", ""]]),
+        : [["", "(belum ada kegiatan)", "", "", "", "", "", "", "", "", ""]]),
     ];
     XLSX.utils.book_append_sheet(
       wb,

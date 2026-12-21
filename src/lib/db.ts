@@ -1122,6 +1122,20 @@ function createSchema(db: Database.Database) {
   `);
 
   db.exec(`
+    CREATE TABLE IF NOT EXISTS entities (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_entities_order
+      ON entities(sort_order, name);
+  `);
+
+  db.exec(`
     CREATE TABLE IF NOT EXISTS kpi_maju_groups (
       id TEXT PRIMARY KEY,
       code TEXT NOT NULL UNIQUE,
