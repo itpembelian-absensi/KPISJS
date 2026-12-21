@@ -4,7 +4,7 @@ import { getDb, getMeta, setMeta } from "./db";
 import { rollupMaju, type MajuWeightedScore } from "./kpi-maju";
 import { listMajuGroups } from "./kpi-maju-ops";
 import { parseDailyReport } from "./daily-report";
-import { listDepartments, listKpiFunctions } from "./store";
+import { listDepartments, listKpiFunctions, listStaff } from "./store";
 import type {
   KpiActivity,
   KpiActivityDocument,
@@ -132,6 +132,37 @@ export function parseCollaboratorStaffIds(
   } catch {
     return [];
   }
+}
+
+/** Admin boleh memilih karyawan departemen. Role lain tetap memakai akun sendiri. */
+export function resolveAssignedStaffId(input: {
+  role: string;
+  sessionStaffId: string | null | undefined;
+  departmentId: string;
+  requestedStaffId: string | null;
+  previousStaffId?: string | null;
+}): { staffId: string | null } | { error: string } {
+  if (input.role !== "admin") {
+    if (input.previousStaffId !== undefined) {
+      return { staffId: input.previousStaffId ?? input.sessionStaffId ?? null };
+    }
+    return { staffId: input.sessionStaffId ?? null };
+  }
+
+  const staffId = input.requestedStaffId?.trim() || "";
+  if (!staffId) return { error: "Nama karyawan wajib dipilih" };
+  const member = listStaff().find((item) => item.id === staffId);
+  if (!member) return { error: "Karyawan tidak ditemukan" };
+  if (!member.active && input.previousStaffId !== staffId) {
+    return { error: "Karyawan tidak aktif" };
+  }
+  if (
+    member.departmentId !== input.departmentId &&
+    input.previousStaffId !== staffId
+  ) {
+    return { error: "Karyawan harus dari departemen ini" };
+  }
+  return { staffId };
 }
 
 function parseDocuments(raw: string | null | undefined): KpiActivityDocument[] {

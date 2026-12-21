@@ -3,7 +3,7 @@ import path from "path";
 import PDFDocument from "pdfkit";
 import { absolutePathFromPublicUrl } from "./activity-photos";
 import type { ActivityReportGroup } from "./activity-report";
-import { attachmentSummary } from "./work-report";
+import { attachmentSummary, type WorkReportRow } from "./work-report";
 
 function collectBuffers(doc: PDFKit.PDFDocument): Promise<Buffer> {
   return new Promise((resolve, reject) => {
@@ -33,7 +33,7 @@ function drawRowPhotos(doc: PDFKit.PDFDocument, urls: string[]) {
   const gap = 6;
   const needed = size + 10;
   ensureSpace(doc, needed);
-  const startX = doc.x;
+  const startX = doc.page.margins.left;
   const startY = doc.y;
   let x = startX;
   const maxX = doc.page.width - doc.page.margins.right;
@@ -52,11 +52,103 @@ function drawRowPhotos(doc: PDFKit.PDFDocument, urls: string[]) {
   doc.y = startY + size + 6;
 }
 
+type TableColumn = {
+  label: string;
+  width: number;
+  value: (row: WorkReportRow, index: number) => string;
+};
+
+const TABLE_COLUMNS: TableColumn[] = [
+  { label: "No", width: 24, value: (_row, index) => String(index + 1) },
+  { label: "Kegiatan", width: 128, value: (row) => row.title },
+  {
+    label: "Remark / Deskripsi",
+    width: 148,
+    value: (row) => row.remarkLabel,
+  },
+  { label: "Status", width: 58, value: (row) => row.statusLabel },
+  { label: "Tanggal", width: 62, value: (row) => row.dateLabel },
+  { label: "PIC", width: 94, value: (row) => row.picLabel },
+];
+
+function tableWidth() {
+  return TABLE_COLUMNS.reduce((sum, col) => sum + col.width, 0);
+}
+
+function cellTextHeight(
+  doc: PDFKit.PDFDocument,
+  text: string,
+  width: number,
+  fontSize: number,
+) {
+  doc.fontSize(fontSize);
+  return doc.heightOfString(text || "—", {
+    width: width - 8,
+    lineGap: 1,
+  });
+}
+
+function drawTableHeader(doc: PDFKit.PDFDocument) {
+  const left = doc.page.margins.left;
+  const top = doc.y;
+  const height = 18;
+  let x = left;
+  doc.save();
+  doc.rect(left, top, tableWidth(), height).fill("#f1f5f9");
+  doc.restore();
+  doc.font("Helvetica-Bold").fontSize(8).fillColor("#334155");
+  for (const col of TABLE_COLUMNS) {
+    doc.rect(x, top, col.width, height).strokeColor("#cbd5e1").stroke();
+    doc.text(col.label, x + 4, top + 5, {
+      width: col.width - 8,
+      lineBreak: false,
+    });
+    x += col.width;
+  }
+  doc.font("Helvetica");
+  doc.x = left;
+  doc.y = top + height;
+}
+
+function drawTableRow(
+  doc: PDFKit.PDFDocument,
+  row: WorkReportRow,
+  index: number,
+) {
+  const left = doc.page.margins.left;
+  const values = TABLE_COLUMNS.map((col) => col.value(row, index) || "—");
+  const contentHeight = Math.max(
+    ...TABLE_COLUMNS.map((col, i) =>
+      cellTextHeight(doc, values[i], col.width, 8),
+    ),
+  );
+  const height = Math.max(18, contentHeight + 8);
+  if (doc.y + height > doc.page.height - doc.page.margins.bottom) {
+    doc.addPage();
+    drawTableHeader(doc);
+  }
+  const top = doc.y;
+  let x = left;
+  doc.font("Helvetica").fontSize(8).fillColor("#0f172a");
+  for (let i = 0; i < TABLE_COLUMNS.length; i += 1) {
+    const col = TABLE_COLUMNS[i];
+    doc.rect(x, top, col.width, height).strokeColor("#cbd5e1").stroke();
+    doc.fillColor(i === 2 ? "#475569" : "#0f172a");
+    doc.text(values[i], x + 4, top + 4, {
+      width: col.width - 8,
+      lineGap: 1,
+    });
+    x += col.width;
+  }
+  doc.x = left;
+  doc.y = top + height;
+}
+
 export async function buildActivityReportPdf(input: {
   groups: ActivityReportGroup[];
   companyName: string;
   departmentLabel: string;
-  frequencyLabel: string;
+  periodLabel: string;
   progressLabel: string;
   generatedAt: string;
 }): Promise<Buffer> {
@@ -79,58 +171,41 @@ export async function buildActivityReportPdf(input: {
   doc.moveDown(0.35);
   doc.fontSize(10).fillColor("#475569");
   doc.text(`Departemen: ${input.departmentLabel}`);
-  doc.text(`Jenis: ${input.frequencyLabel}`);
+  doc.text(`Periode: ${input.periodLabel}`);
   doc.text(`Status: ${input.progressLabel}`);
   doc.text(`Dicetak: ${input.generatedAt}`);
   doc.moveDown(0.8);
 
   for (const group of input.groups) {
-    ensureSpace(doc, 48);
+    ensureSpace(doc, 64);
     doc
+      .font("Helvetica-Bold")
       .fontSize(12)
       .fillColor("#0f172a")
       .text(`${group.label} (${group.rows.length})`);
-    doc
-      .moveTo(doc.page.margins.left, doc.y + 2)
-      .lineTo(doc.page.width - doc.page.margins.right, doc.y + 2)
-      .strokeColor("#cbd5e1")
-      .stroke();
-    doc.moveDown(0.5);
+    doc.moveDown(0.35);
 
     if (group.rows.length === 0) {
-      doc.fontSize(9).fillColor("#64748b").text("Tidak ada data.");
+      doc.font("Helvetica").fontSize(9).fillColor("#64748b").text("Tidak ada data.");
       doc.moveDown(0.8);
       continue;
     }
 
-    for (const row of group.rows) {
-      ensureSpace(doc, row.photoUrls.length ? 120 : 52);
-      doc.fontSize(10).fillColor("#0f172a").text(row.title, { width: 500 });
-      doc
-        .fontSize(8)
-        .fillColor("#64748b")
-        .text(
-          [
-            row.statusLabel,
-            row.dateLabel,
-            `PIC: ${row.picLabel}`,
-            row.functionLabel !== "—" ? row.functionLabel : null,
-            row.projectLabel !== "—" ? row.projectLabel : null,
-          ]
-            .filter(Boolean)
-            .join(" · "),
-          { width: 500 },
-        );
+    drawTableHeader(doc);
+    group.rows.forEach((row, index) => {
+      drawTableRow(doc, row, index);
       if (row.photoUrls.length || row.documents.length) {
         doc
+          .font("Helvetica")
           .fontSize(8)
           .fillColor("#0f766e")
-          .text(`Lampiran: ${attachmentSummary(row)}`, { width: 500 });
+          .text(`Lampiran: ${attachmentSummary(row)}`, {
+            width: tableWidth(),
+          });
         drawRowPhotos(doc, row.photoUrls);
       }
-      doc.moveDown(0.45);
-    }
-    doc.moveDown(0.5);
+    });
+    doc.moveDown(0.7);
   }
 
   doc.end();

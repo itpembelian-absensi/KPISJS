@@ -33,13 +33,17 @@ export async function GET(req: NextRequest) {
     );
   }
   const kind = activityTemplateKind(department);
-  const buffer = buildActivityImportTemplate(kind);
+  const variant =
+    kind === "it" && user.username?.trim().toLowerCase() === "wisnu"
+      ? "wisnu"
+      : "default";
+  const buffer = buildActivityImportTemplate(kind, variant);
   return new NextResponse(new Uint8Array(buffer), {
     status: 200,
     headers: {
       "Content-Type":
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      "Content-Disposition": `attachment; filename="${templateFilename(kind, department)}"`,
+      "Content-Disposition": `attachment; filename="${templateFilename(kind, department, variant)}"`,
       "Cache-Control": "no-store",
     },
   });

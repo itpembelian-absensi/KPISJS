@@ -385,7 +385,7 @@ export function AppShell({
     appTitle;
 
   return (
-    <div className="flex min-h-screen w-full gap-6 px-3 py-3 sm:px-4 sm:py-5 md:px-5 lg:px-6 print:block print:p-0">
+    <div className="flex min-h-screen w-full gap-6 px-3 py-3 sm:px-4 sm:py-5 md:px-5 lg:px-6 print:block print:min-h-0 print:p-0">
       {/* Desktop sidebar */}
       <aside className="panel sticky top-5 hidden h-[calc(100vh-2.5rem)] w-72 shrink-0 flex-col overflow-hidden p-5 print:hidden md:flex lg:w-80">
         <div className="mb-6 min-w-0">
@@ -591,7 +591,7 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="min-w-0 flex-1 pb-8">{children}</main>
+        <main className="min-w-0 flex-1 pb-8 print:pb-0">{children}</main>
       </div>
 
       <ChangePasswordModal

@@ -12,6 +12,7 @@ import {
   getKpiProject,
   listKpiProjects,
   parseCollaboratorStaffIds,
+  resolveAssignedStaffId,
   upsertKpiProject,
 } from "@/lib/kpi-ops";
 import type { KpiProjectStatus, SessionUser } from "@/lib/types";
@@ -115,8 +116,18 @@ export async function POST(req: NextRequest) {
     const departmentId = String(body.departmentId);
     const denied = assertDeptAccess(gate.user, departmentId);
     if (denied) return denied;
-    const ownerStaffId = body.ownerStaffId ? String(body.ownerStaffId) : null;
     const previous = body.id ? getKpiProject(String(body.id)) : null;
+    const assigned = resolveAssignedStaffId({
+      role: gate.user.role,
+      sessionStaffId: gate.user.staffId,
+      departmentId,
+      requestedStaffId: body.ownerStaffId ? String(body.ownerStaffId) : null,
+      previousStaffId: previous ? previous.ownerStaffId : undefined,
+    });
+    if ("error" in assigned) {
+      return NextResponse.json({ error: assigned.error }, { status: 400 });
+    }
+    const ownerStaffId = assigned.staffId;
     const collaboratorResult = normalizeCollaborators(
       body.collaboratorStaffIds,
       departmentId,

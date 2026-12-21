@@ -115,10 +115,29 @@ export type WorkReportRow = {
   picLabel: string;
   functionLabel: string;
   projectLabel: string;
+  remarkLabel: string;
   detailHref: string;
   photoUrls: string[];
   documents: { url: string; name: string }[];
 };
+
+export function activityDisplayTitle(title: string) {
+  const cleaned = title
+    .replace(/^pending\s+/i, "")
+    .replace(/^\d+\s*[.)]\s*/, "")
+    .trim();
+  return cleaned || title.replace(/^pending\s+/i, "").trim() || title;
+}
+
+export function activityRemarkLabel(description: string) {
+  const text = description
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line && !/^perusahaan\s*:/i.test(line))
+    .join("\n")
+    .trim();
+  return text || "—";
+}
 
 function deptLabel(departments: Department[], id: string) {
   const d = departments.find((x) => x.id === id);
@@ -149,7 +168,7 @@ export function buildActivityRows(
     return {
       kind: "activity",
       id: a.id,
-      title: a.title,
+      title: activityDisplayTitle(a.title),
       departmentLabel: deptLabel(departments, a.departmentId),
       frequencyLabel:
         ACTIVITY_FREQUENCY_LABEL[a.frequency || "daily"] || "Harian",
@@ -162,6 +181,7 @@ export function buildActivityRows(
       picLabel: staffLabel(staff, a.assigneeStaffId),
       functionLabel: fn?.name ?? "—",
       projectLabel: project ? `${project.code} — ${project.title}` : "—",
+      remarkLabel: activityRemarkLabel(a.description || ""),
       detailHref: `/kpi/activities/${a.id}`,
       photoUrls: a.photoUrls ?? [],
       documents: a.documents ?? [],
@@ -195,6 +215,7 @@ export function buildProjectRows(
       picLabel: staffLabel(staff, p.ownerStaffId),
       functionLabel: fn?.name ?? "—",
       projectLabel: p.code,
+      remarkLabel: activityRemarkLabel(p.description || ""),
       detailHref: `/kpi/projects/${p.id}`,
       photoUrls: [],
       documents: [],

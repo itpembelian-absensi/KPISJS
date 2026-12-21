@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { ActivityPhotoSlider } from "@/components/ActivityPhotoSlider";
 import { ActivityDocumentList } from "@/components/ActivityDocumentList";
+import { activityDisplayTitle } from "@/lib/work-report";
 import type {
   DailyReportDetail,
   KpiActivity,
@@ -266,7 +267,7 @@ export function ActivityDetailClient({
           Detail kegiatan
         </p>
         <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">
-          {activity.title}
+          {activityDisplayTitle(activity.title)}
         </h1>
       </div>
 

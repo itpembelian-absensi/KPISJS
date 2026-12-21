@@ -1,27 +1,31 @@
 "use client";
 
-import {
-  ACTIVITY_EXPORT_FREQ_OPTIONS,
-  type ActivityExportFreq,
-  type ActivityExportProgress,
-} from "@/lib/activity-report";
+import type { ActivityExportProgress } from "@/lib/activity-report";
 
 export function ActivityExportBar({
   departmentId,
-  exportFreq,
-  onExportFreqChange,
+  dateFrom,
+  dateTo,
+  onDateFromChange,
+  onDateToChange,
   progress,
+  onAdd,
 }: {
   departmentId: string;
-  exportFreq: ActivityExportFreq;
-  onExportFreqChange: (value: ActivityExportFreq) => void;
+  dateFrom: string;
+  dateTo: string;
+  onDateFromChange: (value: string) => void;
+  onDateToChange: (value: string) => void;
   progress: ActivityExportProgress;
+  onAdd: () => void;
 }) {
+  const rangeReady = Boolean(dateFrom && dateTo && dateFrom <= dateTo);
   const exportHref = (format: "xlsx" | "pdf") => {
     const q = new URLSearchParams({
       format,
       departmentId,
-      freq: exportFreq,
+      from: dateFrom,
+      to: dateTo,
       progress,
     });
     return `/api/kpi/activities/export?${q.toString()}`;
@@ -29,44 +33,67 @@ export function ActivityExportBar({
 
   return (
     <div className="flex flex-col gap-2 print:hidden sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
-      <label className="text-sm">
-        <span className="text-xs text-ink-muted">
-          Jenis file (Harian / Mingguan / Bulanan)
-        </span>
-        <select
-          className="mt-1 w-full rounded-xl border border-line bg-bg-elevated px-3 py-2 text-sm sm:w-52"
-          value={exportFreq}
-          onChange={(e) =>
-            onExportFreqChange(e.target.value as ActivityExportFreq)
-          }
-        >
-          {ACTIVITY_EXPORT_FREQ_OPTIONS.map((o) => (
-            <option key={o.id} value={o.id}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-      </label>
       <div className="flex flex-wrap gap-2">
+        <label className="text-sm">
+          <span className="text-xs text-ink-muted">Dari tanggal</span>
+          <input
+            type="date"
+            className="mt-1 w-full rounded-xl border border-line bg-bg-elevated px-3 py-2 text-sm sm:w-44"
+            value={dateFrom}
+            onChange={(e) => onDateFromChange(e.target.value)}
+          />
+        </label>
+        <label className="text-sm">
+          <span className="text-xs text-ink-muted">Sampai tanggal</span>
+          <input
+            type="date"
+            className="mt-1 w-full rounded-xl border border-line bg-bg-elevated px-3 py-2 text-sm sm:w-44"
+            value={dateTo}
+            onChange={(e) => onDateToChange(e.target.value)}
+          />
+        </label>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           onClick={() => window.print()}
-          className="rounded-xl border border-line bg-surface px-4 py-2 text-sm font-medium"
+          disabled={!rangeReady}
+          className="rounded-xl border border-line bg-surface px-4 py-2 text-sm font-medium disabled:opacity-50"
         >
           Cetak
         </button>
-        <a
-          href={exportHref("xlsx")}
+        {rangeReady ? (
+          <>
+            <a
+              href={exportHref("xlsx")}
+              className="rounded-xl bg-brand px-4 py-2 text-sm font-medium text-white"
+            >
+              Export Excel
+            </a>
+            <a
+              href={exportHref("pdf")}
+              className="rounded-xl border border-line bg-surface px-4 py-2 text-sm font-medium"
+            >
+              Export PDF
+            </a>
+          </>
+        ) : (
+          <>
+            <span className="rounded-xl bg-brand px-4 py-2 text-sm font-medium text-white opacity-50">
+              Export Excel
+            </span>
+            <span className="rounded-xl border border-line bg-surface px-4 py-2 text-sm font-medium opacity-50">
+              Export PDF
+            </span>
+          </>
+        )}
+        <button
+          type="button"
+          onClick={onAdd}
           className="rounded-xl bg-brand px-4 py-2 text-sm font-medium text-white"
         >
-          Export Excel
-        </a>
-        <a
-          href={exportHref("pdf")}
-          className="rounded-xl border border-line bg-surface px-4 py-2 text-sm font-medium"
-        >
-          Export PDF
-        </a>
+          Tambah kegiatan
+        </button>
       </div>
     </div>
   );

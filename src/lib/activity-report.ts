@@ -1,5 +1,4 @@
 import {
-  ACTIVITY_FREQUENCY_LABEL,
   buildActivityRows,
   isActivityPending,
   type WorkReportRow,
@@ -7,32 +6,33 @@ import {
 import type {
   Department,
   KpiActivity,
-  KpiActivityFrequency,
   KpiFunction,
   KpiProject,
   StaffMember,
 } from "./types";
 
-export type ActivityExportFreq = KpiActivityFrequency | "all";
 export type ActivityExportProgress = "all" | "pending" | "done";
 
-export const ACTIVITY_EXPORT_FREQ_OPTIONS: {
-  id: ActivityExportFreq;
-  label: string;
-}[] = [
-  { id: "daily", label: "Harian" },
-  { id: "weekly", label: "Mingguan" },
-  { id: "monthly", label: "Bulanan" },
-  { id: "all", label: "Semua jenis" },
-];
+export function parseActivityExportDate(raw: string | null) {
+  if (!raw || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return "";
+  return raw;
+}
 
-export function parseActivityExportFreq(
-  raw: string | null,
-): ActivityExportFreq {
-  if (raw === "weekly" || raw === "monthly" || raw === "daily" || raw === "all") {
-    return raw;
-  }
-  return "all";
+export function activityReportDate(activity: KpiActivity) {
+  return activity.activityDate || activity.createdAt.slice(0, 10);
+}
+
+export function periodExportLabel(from: string, to: string) {
+  if (from && to) return `${formatExportDate(from)} – ${formatExportDate(to)}`;
+  if (from) return `Mulai ${formatExportDate(from)}`;
+  if (to) return `Sampai ${formatExportDate(to)}`;
+  return "Semua tanggal";
+}
+
+function formatExportDate(value: string) {
+  const [year, month, day] = value.split("-");
+  if (!year || !month || !day) return value;
+  return `${day}/${month}/${year}`;
 }
 
 export function parseActivityExportProgress(
@@ -40,11 +40,6 @@ export function parseActivityExportProgress(
 ): ActivityExportProgress {
   if (raw === "pending" || raw === "done" || raw === "all") return raw;
   return "all";
-}
-
-export function frequencyExportLabel(freq: ActivityExportFreq) {
-  if (freq === "all") return "Harian, mingguan, dan bulanan";
-  return ACTIVITY_FREQUENCY_LABEL[freq];
 }
 
 export function progressExportLabel(progress: ActivityExportProgress) {
@@ -55,12 +50,16 @@ export function progressExportLabel(progress: ActivityExportProgress) {
 
 export function filterActivitiesForExport(
   activities: KpiActivity[],
-  freq: ActivityExportFreq,
   progress: ActivityExportProgress,
+  from: string,
+  to: string,
 ): KpiActivity[] {
   let list = activities;
-  if (freq !== "all") {
-    list = list.filter((a) => (a.frequency || "daily") === freq);
+  if (from) {
+    list = list.filter((a) => activityReportDate(a) >= from);
+  }
+  if (to) {
+    list = list.filter((a) => activityReportDate(a) <= to);
   }
   if (progress === "pending") {
     list = list.filter((a) => isActivityPending(a.status));
@@ -71,10 +70,14 @@ export function filterActivitiesForExport(
 }
 
 export type ActivityReportGroup = {
-  id: KpiActivityFrequency;
+  id: string;
   label: string;
   rows: WorkReportRow[];
 };
+
+function isPendingReportTitle(title: string) {
+  return /^pending\b/i.test(title.trim());
+}
 
 export function buildActivityReportGroups(
   activities: KpiActivity[],
@@ -82,21 +85,37 @@ export function buildActivityReportGroups(
   staff: StaffMember[],
   projects: KpiProject[],
   functions: KpiFunction[],
-  freq: ActivityExportFreq,
 ): ActivityReportGroup[] {
-  const freqs: KpiActivityFrequency[] =
-    freq === "all" ? ["daily", "weekly", "monthly"] : [freq];
-  return freqs.map((id) => ({
-    id,
-    label: ACTIVITY_FREQUENCY_LABEL[id],
-    rows: buildActivityRows(
-      activities.filter((a) => (a.frequency || "daily") === id),
-      departments,
-      staff,
-      projects,
-      functions,
-    ),
-  }));
+  const daily = activities.filter((a) => !isPendingReportTitle(a.title));
+  const pending = activities.filter((a) => isPendingReportTitle(a.title));
+  const groups: ActivityReportGroup[] = [];
+  if (daily.length > 0 || pending.length === 0) {
+    groups.push({
+      id: "kegiatan",
+      label: "Kegiatan",
+      rows: buildActivityRows(
+        daily,
+        departments,
+        staff,
+        projects,
+        functions,
+      ),
+    });
+  }
+  if (pending.length > 0) {
+    groups.push({
+      id: "pending",
+      label: "Pekerjaan Pending",
+      rows: buildActivityRows(
+        pending,
+        departments,
+        staff,
+        projects,
+        functions,
+      ),
+    });
+  }
+  return groups;
 }
 
 export function activityReportSheetRows(
@@ -104,15 +123,15 @@ export function activityReportSheetRows(
   meta: {
     title: string;
     departmentLabel: string;
-    frequencyLabel: string;
+    periodLabel: string;
     progressLabel: string;
     generatedAt: string;
   },
 ) {
   const header = [
     "No",
-    "Jenis",
     "Judul",
+    "Remark / Deskripsi",
     "Status",
     "Tanggal",
     "PIC",
@@ -125,27 +144,16 @@ export function activityReportSheetRows(
   const body: (string | number)[][] = [];
   let n = 1;
   for (const g of groups) {
+    body.push([g.label]);
     if (g.rows.length === 0) {
-      body.push([
-        "",
-        g.label,
-        "(kosong)",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-      ]);
+      body.push(["", "(kosong)"]);
       continue;
     }
     for (const r of g.rows) {
       body.push([
         n,
-        g.label,
         r.title,
+        r.remarkLabel,
         r.statusLabel,
         r.dateLabel,
         r.picLabel,
@@ -163,7 +171,7 @@ export function activityReportSheetRows(
   return [
     [meta.title],
     ["Departemen", meta.departmentLabel],
-    ["Jenis", meta.frequencyLabel],
+    ["Periode", meta.periodLabel],
     ["Status", meta.progressLabel],
     ["Dicetak", meta.generatedAt],
     [],
@@ -171,5 +179,3 @@ export function activityReportSheetRows(
     ...body,
   ];
 }
-
-export { ACTIVITY_FREQUENCY_LABEL };

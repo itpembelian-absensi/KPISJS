@@ -47,9 +47,9 @@ export default async function RootLayout({
     <html
       lang="id"
       data-theme={branding.themeId}
-      className={`${display.variable} ${accent.variable} ${mono.variable} h-full antialiased`}
+      className={`${display.variable} ${accent.variable} ${mono.variable} h-full antialiased print:h-auto`}
     >
-      <body className="min-h-full">
+      <body className="min-h-full print:min-h-0">
         <AppShell
           user={user}
           logoUrl={branding.logoUrl}

@@ -13,10 +13,12 @@ import {
   getKpiActivity,
   listKpiActivities,
   parseCollaboratorStaffIds,
+  resolveAssignedStaffId,
   upsertKpiActivity,
 } from "@/lib/kpi-ops";
 import { syncActivityScoreActuals } from "@/lib/kpi-indicator-actuals-ops";
 import { listKpiScoreIndicators } from "@/lib/kpi-score-ops";
+import { activityReportDate, parseActivityExportDate } from "@/lib/activity-report";
 import type { KpiActivityFrequency, KpiActivityStatus } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -138,6 +140,53 @@ export async function POST(req: NextRequest) {
       }
       return NextResponse.json({ ok: true });
     }
+    if (body.deleteDate) {
+      const date = parseActivityExportDate(String(body.deleteDate));
+      const departmentId = String(body.departmentId || "");
+      if (!date || !departmentId) {
+        return NextResponse.json(
+          { error: "Tanggal dan departemen wajib" },
+          { status: 400 },
+        );
+      }
+      const denied = assertDeptAccess(gate.user, departmentId);
+      if (denied) return denied;
+      let targets = listKpiActivities(departmentId).filter(
+        (activity) => activityReportDate(activity) === date,
+      );
+      if (isStaffDeptKpiLimited(gate.user.role)) {
+        targets = targets.filter(
+          (activity) => activity.assigneeStaffId === gate.user.staffId,
+        );
+      }
+      if (targets.length === 0) {
+        return NextResponse.json(
+          { error: "Tidak ada kegiatan pada tanggal itu" },
+          { status: 404 },
+        );
+      }
+      const deptIds = new Set<string>();
+      const deletedIds: string[] = [];
+      for (const activity of targets) {
+        const result = deleteKpiActivity(activity.id);
+        if ("error" in result) continue;
+        deletedIds.push(activity.id);
+        for (const id of collaboratorDepartmentIds(
+          activity.departmentId,
+          activity.collaboratorStaffIds ?? [],
+        )) {
+          deptIds.add(id);
+        }
+      }
+      try {
+        for (const id of deptIds) {
+          syncActivityScoreActuals({ departmentId: id });
+        }
+      } catch (error) {
+        console.error("Skor kegiatan gagal diakumulasi", error);
+      }
+      return NextResponse.json({ ok: true, deleted: deletedIds.length, ids: deletedIds });
+    }
     if (!body.title || !body.departmentId) {
       return NextResponse.json(
         { error: "Judul dan departemen wajib" },
@@ -161,10 +210,20 @@ export async function POST(req: NextRequest) {
       }
       kpiFunctionId = indicator.kpiFunctionId;
     }
-    const assigneeStaffId = body.assigneeStaffId
-      ? String(body.assigneeStaffId)
-      : null;
     const previous = body.id ? getKpiActivity(String(body.id)) : null;
+    const assigned = resolveAssignedStaffId({
+      role: gate.user.role,
+      sessionStaffId: gate.user.staffId,
+      departmentId,
+      requestedStaffId: body.assigneeStaffId
+        ? String(body.assigneeStaffId)
+        : null,
+      previousStaffId: previous ? previous.assigneeStaffId : undefined,
+    });
+    if ("error" in assigned) {
+      return NextResponse.json({ error: assigned.error }, { status: 400 });
+    }
+    const assigneeStaffId = assigned.staffId;
     const collaboratorResult = normalizeCollaborators(
       body.collaboratorStaffIds,
       departmentId,

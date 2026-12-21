@@ -8,6 +8,7 @@ import {
   ensureDisciplineKpiFunctions,
   listAttendanceSummaries,
 } from "@/lib/attendance-ops";
+import { getCompanyName } from "@/lib/branding";
 import { requireMenu } from "@/lib/session";
 import {
   listAgents,
@@ -73,8 +74,8 @@ export default async function DepartmentKpiPage() {
   const adminStaffIds = listAdminStaffIds();
 
   return (
-    <div className="space-y-5">
-      <div>
+    <div className="space-y-5 print:space-y-0">
+      <div className="print:hidden">
         <p
           className="text-sm text-brand"
           style={{ fontFamily: "var(--font-accent), serif" }}
@@ -148,6 +149,7 @@ export default async function DepartmentKpiPage() {
           itTeam={staffLimited ? [] : listItTeam(true)}
           staff={listStaff(true)}
           defaultDepartmentId={defaultDepartmentId}
+          companyName={getCompanyName() || "PT SAHABAT JAYA SUKSES"}
           assessorName={user.name}
           sessionUser={{
             id: user.id,

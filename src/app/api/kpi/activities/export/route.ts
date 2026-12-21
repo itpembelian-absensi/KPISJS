@@ -11,9 +11,9 @@ import {
   activityReportSheetRows,
   buildActivityReportGroups,
   filterActivitiesForExport,
-  frequencyExportLabel,
-  parseActivityExportFreq,
+  parseActivityExportDate,
   parseActivityExportProgress,
+  periodExportLabel,
   progressExportLabel,
 } from "@/lib/activity-report";
 import { buildActivityReportPdf } from "@/lib/activity-report-pdf";
@@ -47,10 +47,23 @@ export async function GET(req: NextRequest) {
 
   const format =
     req.nextUrl.searchParams.get("format") === "pdf" ? "pdf" : "xlsx";
-  const freq = parseActivityExportFreq(req.nextUrl.searchParams.get("freq"));
+  const from = parseActivityExportDate(req.nextUrl.searchParams.get("from"));
+  const to = parseActivityExportDate(req.nextUrl.searchParams.get("to"));
   const progress = parseActivityExportProgress(
     req.nextUrl.searchParams.get("progress"),
   );
+  if (!from || !to) {
+    return NextResponse.json(
+      { error: "Tanggal awal dan tanggal akhir wajib diisi" },
+      { status: 400 },
+    );
+  }
+  if (from > to) {
+    return NextResponse.json(
+      { error: "Tanggal awal tidak boleh setelah tanggal akhir" },
+      { status: 400 },
+    );
+  }
   let departmentId = req.nextUrl.searchParams.get("departmentId") || "";
   const scope = getEffectiveDepartmentScope(user);
 
@@ -77,8 +90,9 @@ export async function GET(req: NextRequest) {
 
   const activities = filterActivitiesForExport(
     listKpiActivities(departmentId),
-    freq,
     progress,
+    from,
+    to,
   );
   const projects = listKpiProjects(departmentId);
   const departments = listDepartments(true);
@@ -90,14 +104,12 @@ export async function GET(req: NextRequest) {
     staff,
     projects,
     functions,
-    freq,
   );
 
   const deptText = departmentLabel(departmentId, departments);
-  const freqText = frequencyExportLabel(freq);
+  const periodText = periodExportLabel(from, to);
   const progressText = progressExportLabel(progress);
   const generatedAt = generatedAtLabel();
-  const freqKey = freq;
   const progressKey = progress;
 
   if (format === "pdf") {
@@ -105,11 +117,11 @@ export async function GET(req: NextRequest) {
       groups,
       companyName: getCompanyName() || "PT SAHABAT JAYA SUKSES",
       departmentLabel: deptText,
-      frequencyLabel: freqText,
+      periodLabel: periodText,
       progressLabel: progressText,
       generatedAt,
     });
-    const filename = `kegiatan-${freqKey}-${progressKey}.pdf`;
+    const filename = `kegiatan-${from}-${to}-${progressKey}.pdf`;
     return new NextResponse(new Uint8Array(buffer), {
       headers: {
         "Content-Type": "application/pdf",
@@ -125,7 +137,7 @@ export async function GET(req: NextRequest) {
       activityReportSheetRows(groups, {
         title: "Laporan Kegiatan",
         departmentLabel: deptText,
-        frequencyLabel: freqText,
+        periodLabel: periodText,
         progressLabel: progressText,
         generatedAt,
       }),
@@ -156,6 +168,7 @@ export async function GET(req: NextRequest) {
       [
         "No",
         "Judul",
+        "Remark / Deskripsi",
         "Status",
         "Tanggal",
         "PIC",
@@ -168,6 +181,7 @@ export async function GET(req: NextRequest) {
         ? g.rows.map((r, i) => [
             i + 1,
             r.title,
+            r.remarkLabel,
             r.statusLabel,
             r.dateLabel,
             r.picLabel,
@@ -178,7 +192,7 @@ export async function GET(req: NextRequest) {
               ? r.documents.map((d) => d.name).join("; ")
               : "",
           ])
-        : [["", "(belum ada kegiatan)", "", "", "", "", "", "", ""]]),
+        : [["", "(belum ada kegiatan)", "", "", "", "", "", "", "", ""]]),
     ];
     XLSX.utils.book_append_sheet(
       wb,
@@ -187,7 +201,7 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const filename = `kegiatan-${freqKey}-${progressKey}.xlsx`;
+  const filename = `kegiatan-${from}-${to}-${progressKey}.xlsx`;
   const buffer = XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer;
   return new NextResponse(new Uint8Array(buffer), {
     headers: {

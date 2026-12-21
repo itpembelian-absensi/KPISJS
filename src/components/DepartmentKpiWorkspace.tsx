@@ -11,10 +11,11 @@ import { reportTitle, summarizeDailyReport } from "@/lib/daily-report";
 import { hasActivityField } from "@/lib/activity-fields";
 import { WaReportWorkspace } from "@/components/WaReportWorkspace";
 import {
-  frequencyExportLabel,
+  activityReportDate,
+  periodExportLabel,
   progressExportLabel,
-  type ActivityExportFreq,
 } from "@/lib/activity-report";
+import { activityDisplayTitle } from "@/lib/work-report";
 import {
   activitiesForStaffScore,
   activityActualValueForIndicator,
@@ -134,12 +135,6 @@ const ACTIVITY_FREQUENCY: Record<KpiActivityFrequency, string> = {
   monthly: "Bulanan",
 };
 
-const ACTIVITY_FREQ_TABS: { id: KpiActivityFrequency; label: string }[] = [
-  { id: "daily", label: "Harian" },
-  { id: "weekly", label: "Mingguan" },
-  { id: "monthly", label: "Bulanan" },
-];
-
 /** Label sumber skor di tabel Penilaian & Skor */
 const SCORE_SOURCE_META = {
   tiket: {
@@ -236,15 +231,50 @@ function isActivityPending(status: KpiActivity["status"]) {
   return status === "planned" || status === "in_progress";
 }
 
+function isPendingReportTitle(title: string) {
+  return /^pending\b/i.test(title.trim());
+}
+
+function activityReportTitle(title: string) {
+  return activityDisplayTitle(title);
+}
+
+function activityRemark(description: string) {
+  return description
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line && !/^perusahaan\s*:/i.test(line))
+    .join("\n");
+}
+
+function printReportGroups(items: KpiActivity[]) {
+  const groups: Array<{ label: string; items: KpiActivity[] }> = [];
+  const daily = items.filter((item) => !isPendingReportTitle(item.title));
+  const pending = items.filter((item) => isPendingReportTitle(item.title));
+  if (daily.length > 0 || pending.length === 0) {
+    groups.push({ label: "Kegiatan", items: daily });
+  }
+  if (pending.length > 0) {
+    groups.push({ label: "Pekerjaan Pending", items: pending });
+  }
+  return groups;
+}
+
+function localIsoDate(date = new Date()) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function monthStartIsoDate(date = new Date()) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-01`;
+}
+
 function isProjectPending(status: KpiProject["status"]) {
   return (
     status === "planned" || status === "active" || status === "on_hold"
   );
-}
-
-function parseActivityFreq(raw: string | null): KpiActivityFrequency {
-  if (raw === "weekly" || raw === "monthly" || raw === "daily") return raw;
-  return "daily";
 }
 
 function parseProgressFilter(raw: string | null): ProgressFilter {
@@ -300,6 +330,49 @@ function defaultDisciplineDates() {
 }
 
 const COLLABORATOR_PAGE_SIZE = 8;
+const ACTIVITY_LIST_PAGE_SIZE = 8;
+
+function EmployeeNameField({
+  canPick,
+  value,
+  display,
+  options,
+  onChange,
+}: {
+  canPick: boolean;
+  value: string;
+  display: string;
+  options: StaffMember[];
+  onChange: (staffId: string) => void;
+}) {
+  return (
+    <label className="block space-y-1">
+      <span className="text-xs text-ink-muted">Nama karyawan</span>
+      {canPick ? (
+        <select
+          required
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          className="w-full rounded-xl border border-line bg-bg-elevated px-3 py-2 text-sm"
+        >
+          <option value="">Pilih karyawan</option>
+          {options.map((member) => (
+            <option key={member.id} value={member.id}>
+              {member.name} ({member.employeeCode})
+            </option>
+          ))}
+        </select>
+      ) : (
+        <input
+          disabled
+          tabIndex={-1}
+          value={display}
+          className="w-full cursor-not-allowed rounded-xl border border-line bg-bg-elevated px-3 py-2 text-sm text-ink-muted opacity-60"
+        />
+      )}
+    </label>
+  );
+}
 
 function CollaboratorPicker({
   staff,
@@ -425,6 +498,7 @@ export function DepartmentKpiWorkspace({
   itTeam: initialItTeam = [],
   staff,
   defaultDepartmentId,
+  companyName = "PT SAHABAT JAYA SUKSES",
   assessorName,
   sessionUser,
   staffLimited = false,
@@ -451,6 +525,7 @@ export function DepartmentKpiWorkspace({
   itTeam?: ItMember[];
   staff: StaffMember[];
   defaultDepartmentId: string;
+  companyName?: string;
   assessorName: string;
   sessionUser?: {
     id: string;
@@ -487,13 +562,12 @@ export function DepartmentKpiWorkspace({
     if (fromUrl) return fromUrl;
     return "project";
   });
-  const [activityFreq, setActivityFreq] = useState<KpiActivityFrequency>(() =>
-    parseActivityFreq(searchParams.get("freq")),
-  );
-  const [activityExportFreq, setActivityExportFreq] =
-    useState<ActivityExportFreq>(() =>
-      parseActivityFreq(searchParams.get("freq")),
-    );
+  const [activityFreq, setActivityFreq] =
+    useState<KpiActivityFrequency>("daily");
+  const [printedAt, setPrintedAt] = useState("");
+  const [reportDateFrom, setReportDateFrom] = useState(() => monthStartIsoDate());
+  const [reportDateTo, setReportDateTo] = useState(() => localIsoDate());
+  const [deleteDay, setDeleteDay] = useState(() => localIsoDate());
   const [activityProgress, setActivityProgress] = useState<ProgressFilter>(() =>
     parseProgressFilter(searchParams.get("progress")),
   );
@@ -559,16 +633,23 @@ export function DepartmentKpiWorkspace({
   const [editingActivity, setEditingActivity] = useState<KpiActivity | null>(
     null,
   );
+  const [activityReportSection, setActivityReportSection] = useState<
+    "daily" | "pending"
+  >("daily");
   const [scoreIndicatorId, setScoreIndicatorId] = useState("");
   const [collaboratorStaffIds, setCollaboratorStaffIds] = useState<string[]>(
     [],
   );
   const [collaboratorQuery, setCollaboratorQuery] = useState("");
   const [collaboratorPage, setCollaboratorPage] = useState(1);
+  const [activityListPage, setActivityListPage] = useState(1);
   const [projectCollaboratorStaffIds, setProjectCollaboratorStaffIds] =
     useState<string[]>([]);
   const [projectCollaboratorQuery, setProjectCollaboratorQuery] = useState("");
   const [projectCollaboratorPage, setProjectCollaboratorPage] = useState(1);
+  const canPickEmployeeName = sessionUser?.role === "admin";
+  const [activityOwnerPick, setActivityOwnerPick] = useState("");
+  const [projectOwnerPick, setProjectOwnerPick] = useState("");
   const [scoreRuleOpen, setScoreRuleOpen] = useState(false);
   const [scoreRuleQuery, setScoreRuleQuery] = useState("");
   /** null = tertutup. functionId kosong = semua fungsi departemen ini. */
@@ -584,10 +665,36 @@ export function DepartmentKpiWorkspace({
   useEffect(() => {
     const fromUrl = parseTab(searchParams.get("tab"), staffLimited);
     if (fromUrl) setTab(fromUrl);
-    setActivityFreq(parseActivityFreq(searchParams.get("freq")));
     setActivityProgress(parseProgressFilter(searchParams.get("progress")));
     setProjectProgress(parseProgressFilter(searchParams.get("projectProgress")));
   }, [searchParams, staffLimited]);
+
+  const activityFormOpen =
+    tab === "kegiatan" && searchParams.get("isi") === "1";
+
+  useEffect(() => {
+    if (searchParams.get("isi") !== "1") return;
+    const editId = searchParams.get("edit");
+    if (!editId) {
+      setEditingActivity(null);
+      return;
+    }
+    const found = activities.find((item) => item.id === editId) ?? null;
+    if (found) setEditingActivity(found);
+  }, [searchParams, activities]);
+
+  useEffect(() => {
+    setPrintedAt(
+      new Date().toLocaleString("id-ID", {
+        dateStyle: "long",
+        timeStyle: "short",
+      }),
+    );
+  }, []);
+
+  useEffect(() => {
+    setActivityListPage(1);
+  }, [deptId, reportDateFrom, reportDateTo, activityProgress]);
 
   useEffect(() => {
     setAssessDeptId(deptId);
@@ -595,6 +702,11 @@ export function DepartmentKpiWorkspace({
   }, [deptId]);
 
   useEffect(() => {
+    setActivityReportSection(
+      editingActivity && isPendingReportTitle(editingActivity.title)
+        ? "pending"
+        : "daily",
+    );
     setScoreIndicatorId(editingActivity?.scoreIndicatorId ?? "");
     setCollaboratorStaffIds(editingActivity?.collaboratorStaffIds ?? []);
     setCollaboratorQuery("");
@@ -620,10 +732,13 @@ export function DepartmentKpiWorkspace({
 
   const deptProjects = projects.filter((p) => p.departmentId === deptId);
   const deptActivities = activities.filter((a) => a.departmentId === deptId);
-  const freqActivities = deptActivities.filter(
-    (a) => (a.frequency || "daily") === activityFreq,
-  );
-  const filteredActivities = freqActivities.filter((a) => {
+  const datedActivities = deptActivities.filter((a) => {
+    const date = activityReportDate(a);
+    if (reportDateFrom && date < reportDateFrom) return false;
+    if (reportDateTo && date > reportDateTo) return false;
+    return true;
+  });
+  const filteredActivities = datedActivities.filter((a) => {
     if (activityProgress === "pending") return isActivityPending(a.status);
     if (activityProgress === "done") return a.status === "done";
     return true;
@@ -633,34 +748,67 @@ export function DepartmentKpiWorkspace({
     if (projectProgress === "done") return p.status === "done";
     return true;
   });
-  const printActivities = deptActivities.filter((a) => {
-    if (
-      activityExportFreq !== "all" &&
-      (a.frequency || "daily") !== activityExportFreq
-    ) {
-      return false;
-    }
-    if (activityProgress === "pending") return isActivityPending(a.status);
-    if (activityProgress === "done") return a.status === "done";
-    return true;
-  });
-  const pendingActivityCount = freqActivities.filter((a) =>
+  const printActivities = filteredActivities;
+  const pendingActivityCount = datedActivities.filter((a) =>
     isActivityPending(a.status),
   ).length;
   const pendingProjectCount = deptProjects.filter((p) =>
     isProjectPending(p.status),
   ).length;
+  const activityListDeptCode = departments.find((d) => d.id === deptId)?.code;
+  const activityListOrdered =
+    activityListDeptCode === "IT"
+      ? [
+          ...filteredActivities.filter(
+            (item) => !isPendingReportTitle(item.title),
+          ),
+          ...filteredActivities.filter((item) =>
+            isPendingReportTitle(item.title),
+          ),
+        ]
+      : filteredActivities;
+  const activityListPageCount = Math.max(
+    1,
+    Math.ceil(activityListOrdered.length / ACTIVITY_LIST_PAGE_SIZE),
+  );
+  const activityListCurrentPage = Math.min(
+    activityListPage,
+    activityListPageCount,
+  );
+  const activityListStart =
+    (activityListCurrentPage - 1) * ACTIVITY_LIST_PAGE_SIZE;
+  const pagedActivityIds = new Set(
+    activityListOrdered
+      .slice(activityListStart, activityListStart + ACTIVITY_LIST_PAGE_SIZE)
+      .map((activity) => activity.id),
+  );
 
-  function goActivityFreq(freq: KpiActivityFrequency) {
-    setActivityFreq(freq);
-    setActivityExportFreq(freq);
-    if (editingActivity && (editingActivity.frequency || "daily") !== freq) {
-      setEditingActivity(null);
-      clearPendingUploads();
-    }
+  function openActivityForm(activity?: KpiActivity | null) {
+    setEditingActivity(activity ?? null);
+    setActivityFreq(activity?.frequency || "daily");
+    clearPendingUploads();
+    setError(null);
     const next = new URLSearchParams(searchParams.toString());
     next.set("tab", "kegiatan");
-    next.set("freq", freq);
+    next.delete("freq");
+    next.set("isi", "1");
+    if (activity) next.set("edit", activity.id);
+    else next.delete("edit");
+    router.replace(`/kpi/departments?${next.toString()}`, { scroll: false });
+  }
+
+  function closeActivityForm() {
+    setEditingActivity(null);
+    setScoreIndicatorId("");
+    setCollaboratorStaffIds([]);
+    setCollaboratorQuery("");
+    setCollaboratorPage(1);
+    clearPendingUploads();
+    const next = new URLSearchParams(searchParams.toString());
+    next.set("tab", "kegiatan");
+    next.delete("freq");
+    next.delete("isi");
+    next.delete("edit");
     if (activityProgress !== "all") next.set("progress", activityProgress);
     else next.delete("progress");
     router.replace(`/kpi/departments?${next.toString()}`, { scroll: false });
@@ -670,7 +818,9 @@ export function DepartmentKpiWorkspace({
     setActivityProgress(filter);
     const next = new URLSearchParams(searchParams.toString());
     next.set("tab", "kegiatan");
-    next.set("freq", activityFreq);
+    next.delete("freq");
+    next.delete("isi");
+    next.delete("edit");
     if (filter === "all") next.delete("progress");
     else next.set("progress", filter);
     router.replace(`/kpi/departments?${next.toString()}`, { scroll: false });
@@ -1937,6 +2087,45 @@ export function DepartmentKpiWorkspace({
     !editingProject || editingProject.ownerStaffId === sessionUser?.staffId
       ? sessionUser?.username
       : undefined;
+  const employeePickOptions = (() => {
+    const options = [...kpiDeptStaff];
+    const extraIds = [
+      sessionUser?.staffId,
+      editingActivity?.assigneeStaffId,
+      editingProject?.ownerStaffId,
+      activityOwnerPick,
+      projectOwnerPick,
+    ];
+    for (const id of extraIds) {
+      if (!id || options.some((member) => member.id === id)) continue;
+      const member = staff.find((item) => item.id === id);
+      if (!member) continue;
+      if (
+        member.departmentId !== deptId &&
+        id !== editingActivity?.assigneeStaffId &&
+        id !== editingProject?.ownerStaffId
+      ) {
+        continue;
+      }
+      options.push(member);
+    }
+    return options;
+  })();
+  const defaultEmployeePick =
+    sessionUser?.staffId &&
+    employeePickOptions.some((member) => member.id === sessionUser.staffId)
+      ? sessionUser.staffId
+      : "";
+
+  useEffect(() => {
+    setActivityOwnerPick(
+      editingActivity?.assigneeStaffId || defaultEmployeePick,
+    );
+  }, [deptId, editingActivity, defaultEmployeePick]);
+
+  useEffect(() => {
+    setProjectOwnerPick(editingProject?.ownerStaffId || defaultEmployeePick);
+  }, [deptId, editingProject, defaultEmployeePick]);
 
   /** Project terkunci jika sudah ada kegiatan berjalan/selesai */
   function isProjectLocked(projectId: string) {
@@ -1983,6 +2172,50 @@ export function DepartmentKpiWorkspace({
     router.refresh();
   }
 
+  const deleteDayActivities = deptActivities.filter((activity) => {
+    if (activityReportDate(activity) !== deleteDay) return false;
+    if (staffLimited && activity.assigneeStaffId !== sessionUser?.staffId) {
+      return false;
+    }
+    return true;
+  });
+
+  async function removeActivitiesByDay() {
+    if (!deleteDay) {
+      setError("Pilih tanggal kegiatan yang akan dihapus");
+      return;
+    }
+    if (deleteDayActivities.length === 0) {
+      setError("Tidak ada kegiatan pada tanggal itu");
+      return;
+    }
+    const label = new Date(`${deleteDay}T00:00:00`).toLocaleDateString("id-ID");
+    if (
+      !confirm(
+        `Hapus ${deleteDayActivities.length} kegiatan tanggal ${label}? Tindakan ini tidak bisa dibatalkan.`,
+      )
+    ) {
+      return;
+    }
+    setError(null);
+    const res = await fetch("/api/kpi/activities", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ deleteDate: deleteDay, departmentId: deptId }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setError(data.error || "Gagal menghapus kegiatan");
+      return;
+    }
+    const ids = new Set(
+      Array.isArray(data.ids) ? data.ids.map((id: unknown) => String(id)) : [],
+    );
+    setActivities((prev) => prev.filter((activity) => !ids.has(activity.id)));
+    setEditingActivity((prev) => (prev && ids.has(prev.id) ? null : prev));
+    router.refresh();
+  }
+
   async function saveProject(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (editingProject && isProjectLocked(editingProject.id)) {
@@ -2004,8 +2237,9 @@ export function DepartmentKpiWorkspace({
         kpiFunctionId: fd.get("kpiFunctionId") || null,
         description: fd.get("description"),
         status: fd.get("status"),
-        ownerStaffId:
-          editingProject?.ownerStaffId || sessionUser?.staffId || null,
+        ownerStaffId: canPickEmployeeName
+          ? projectOwnerPick || null
+          : editingProject?.ownerStaffId || sessionUser?.staffId || null,
         collaboratorStaffIds: projectCollaboratorStaffIds,
         startDate: fd.get("startDate") || null,
         endDate: fd.get("endDate") || null,
@@ -2184,6 +2418,7 @@ export function DepartmentKpiWorkspace({
           .filter(Boolean)
           .join(" "),
       );
+      closeActivityForm();
       router.refresh();
     } catch {
       setError("Koneksi gagal / server error. Coba lagi.");
@@ -2197,12 +2432,19 @@ export function DepartmentKpiWorkspace({
     setSaving(true);
     setError(null);
     const fd = new FormData(e.currentTarget);
+    const rawTitle = String(fd.get("title") || "").trim();
+    const splitItReport = currentDept?.code === "IT";
+    const title = splitItReport
+      ? activityReportSection === "pending"
+        ? `Pending ${activityReportTitle(rawTitle)}`
+        : activityReportTitle(rawTitle)
+      : rawTitle;
     const res = await fetch("/api/kpi/activities", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         id: editingActivity?.id,
-        title: fd.get("title"),
+        title,
         departmentId: deptId,
         projectId: fd.get("projectId") || null,
         kpiFunctionId: fd.get("kpiFunctionId") || null,
@@ -2210,8 +2452,9 @@ export function DepartmentKpiWorkspace({
         description: fd.get("description"),
         status: fd.get("status"),
         frequency: activityFreq,
-        assigneeStaffId:
-          editingActivity?.assigneeStaffId || sessionUser?.staffId || null,
+        assigneeStaffId: canPickEmployeeName
+          ? activityOwnerPick || null
+          : editingActivity?.assigneeStaffId || sessionUser?.staffId || null,
         collaboratorStaffIds,
         activityDate: fd.get("activityDate") || null,
       }),
@@ -2241,16 +2484,13 @@ export function DepartmentKpiWorkspace({
     } else {
       setActivities((prev) => [activity, ...prev]);
     }
-    const savedFreq = activity.frequency || activityFreq;
-    if (savedFreq !== activityFreq) {
-      goActivityFreq(savedFreq);
-    }
+    (e.target as HTMLFormElement).reset();
+    closeActivityForm();
     clearPendingUploads();
     setScoreIndicatorId("");
     setCollaboratorStaffIds([]);
     setCollaboratorQuery("");
     setCollaboratorPage(1);
-    (e.target as HTMLFormElement).reset();
     setSaving(false);
     router.refresh();
   }
@@ -2300,6 +2540,7 @@ export function DepartmentKpiWorkspace({
     } else {
       setActivities((prev) => [activity, ...prev]);
     }
+    closeActivityForm();
     setCollaboratorStaffIds([]);
     setCollaboratorQuery("");
     setCollaboratorPage(1);
@@ -2499,7 +2740,7 @@ export function DepartmentKpiWorkspace({
     : "Departemen";
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 print:space-y-0">
       <div className="panel grid gap-3 p-3 print:hidden sm:grid-cols-2 sm:p-4">
         <label className="text-sm">
           <span className="text-xs text-ink-muted">Departemen</span>
@@ -2554,7 +2795,7 @@ export function DepartmentKpiWorkspace({
         )}
       </div>
 
-      <div className="panel overflow-hidden">
+      <div className="panel overflow-hidden print:overflow-visible print:border-0 print:shadow-none">
         <div className="flex gap-1 overflow-x-auto border-b border-line px-2 pt-2 print:hidden">
           {tabs.map((t) => (
             <button
@@ -2565,7 +2806,6 @@ export function DepartmentKpiWorkspace({
                 const next = new URLSearchParams();
                 next.set("tab", t.id);
                 if (t.id === "kegiatan") {
-                  next.set("freq", activityFreq);
                   if (activityProgress !== "all") {
                     next.set("progress", activityProgress);
                   }
@@ -2589,7 +2829,7 @@ export function DepartmentKpiWorkspace({
         </div>
 
         {error ? (
-          <p className="px-4 pt-3 text-sm text-danger">{error}</p>
+          <p className="px-4 pt-3 text-sm text-danger print:hidden">{error}</p>
         ) : null}
 
         {tab === "project" ? (
@@ -2731,19 +2971,17 @@ export function DepartmentKpiWorkspace({
                     ? "Edit project / rencana kerja"
                     : "Tambah project / rencana kerja"}
                 </h3>
-                <label className="block space-y-1">
-                  <span className="text-xs text-ink-muted">Nama karyawan</span>
-                  <input
-                    disabled
-                    tabIndex={-1}
-                    value={
-                      projectOwnerUsername
-                        ? `${projectOwnerName} (${projectOwnerUsername})`
-                        : projectOwnerName
-                    }
-                    className="w-full cursor-not-allowed rounded-xl border border-line bg-bg-elevated px-3 py-2 text-sm text-ink-muted opacity-60"
-                  />
-                </label>
+                <EmployeeNameField
+                  canPick={canPickEmployeeName}
+                  value={projectOwnerPick}
+                  display={
+                    projectOwnerUsername
+                      ? `${projectOwnerName} (${projectOwnerUsername})`
+                      : projectOwnerName
+                  }
+                  options={employeePickOptions}
+                  onChange={setProjectOwnerPick}
+                />
                 <input
                   name="title"
                   required
@@ -2970,51 +3208,43 @@ export function DepartmentKpiWorkspace({
         ) : null}
 
         {tab === "kegiatan" ? (
-          <div className="space-y-4 p-4">
-            <div className="flex flex-wrap gap-1 rounded-xl bg-bg-elevated/80 p-1 print:hidden">
-              {ACTIVITY_FREQ_TABS.map((f) => {
-                const count = deptActivities.filter(
-                  (a) => (a.frequency || "daily") === f.id,
-                ).length;
-                return (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => goActivityFreq(f.id)}
-                    className={`flex-1 rounded-lg px-3 py-2 text-sm font-medium sm:flex-none ${
-                      activityFreq === f.id
-                        ? "bg-brand text-white"
-                        : "text-ink-muted hover:bg-white"
-                    }`}
-                  >
-                    {f.label}
-                    <span
-                      className={`ml-1.5 text-xs ${
-                        activityFreq === f.id ? "text-white/80" : "text-ink-muted"
-                      }`}
-                    >
-                      ({count})
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-
+          <div className="space-y-4 p-4 print:space-y-0 print:p-0">
+            {activityFormOpen ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
+                <button
+                  type="button"
+                  onClick={() => closeActivityForm()}
+                  className="rounded-xl border border-line px-3 py-2 text-sm"
+                >
+                  Kembali ke daftar
+                </button>
+                <p className="text-sm font-medium">
+                  {editingActivity ? "Edit kegiatan" : "Tambah kegiatan"}
+                </p>
+              </div>
+            ) : (
+              <>
             <ActivityExportBar
               departmentId={deptId}
-              exportFreq={activityExportFreq}
-              onExportFreqChange={setActivityExportFreq}
+              dateFrom={reportDateFrom}
+              dateTo={reportDateTo}
+              onDateFromChange={setReportDateFrom}
+              onDateToChange={setReportDateTo}
               progress={activityProgress}
+              onAdd={() => openActivityForm()}
             />
+              </>
+            )}
 
+            {activityFormOpen ? (
             <div className="rounded-xl border border-dashed border-line p-3 print:hidden">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <p className="text-sm font-medium">Unggah dari Excel atau Word</p>
                   <p className="mt-1 max-w-xl text-[11px] text-ink-muted">
                     {currentDept?.code === "MKT" && activityFreq === "daily"
-                      ? "Marketing bisa mengisi form laporan harian, atau mengunggah file Excel/Word yang sama. File masuk ke daftar harian."
-                      : `File Excel atau Word masuk ke daftar ${ACTIVITY_FREQUENCY[activityFreq].toLowerCase()}.`}
+                      ? "Marketing bisa mengisi form laporan harian, atau mengunggah file Excel/Word yang sama."
+                      : "File Excel atau Word masuk ke daftar kegiatan."}
                   </p>
                 </div>
                 <a
@@ -3024,6 +3254,20 @@ export function DepartmentKpiWorkspace({
                   Unduh template
                 </a>
               </div>
+              <label className="mt-3 block text-sm">
+                <span className="text-xs text-ink-muted">Jenis</span>
+                <select
+                  className="mt-1 w-full rounded-xl border border-line bg-bg-elevated px-3 py-2 sm:w-52"
+                  value={activityFreq}
+                  onChange={(e) =>
+                    setActivityFreq(e.target.value as KpiActivityFrequency)
+                  }
+                >
+                  <option value="daily">Harian</option>
+                  <option value="weekly">Mingguan</option>
+                  <option value="monthly">Bulanan</option>
+                </select>
+              </label>
               <label className="mt-3 flex cursor-pointer items-center justify-center rounded-xl bg-brand px-4 py-2.5 text-sm font-medium text-white hover:bg-brand-deep">
                 {saving ? "Mengunggah..." : "Pilih file Excel atau Word"}
                 <input
@@ -3043,72 +3287,94 @@ export function DepartmentKpiWorkspace({
               ) : null}
             </div>
 
-            <div className="hidden print:block print-report space-y-3">
-              <div>
-                <p className="text-xs tracking-wide text-ink-muted uppercase">
-                  Laporan Kegiatan
-                </p>
-                <p className="mt-1 text-xl font-semibold">{deptPrintLabel}</p>
-                <p className="mt-1 text-xs text-ink-muted">
-                  Jenis: {frequencyExportLabel(activityExportFreq)} · Status:{" "}
-                  {progressExportLabel(activityProgress)} ·{" "}
-                  {printActivities.length} kegiatan
-                </p>
+            ) : null}
+
+            {!activityFormOpen ? (
+            <div className="hidden print:block print-report">
+              <p className="text-[11px] text-slate-500">{companyName}</p>
+              <p className="mt-0.5 text-xl font-semibold text-slate-900">
+                Laporan Kegiatan
+              </p>
+              <div className="mt-2 space-y-0.5 text-[12px] text-slate-600">
+                <p>Departemen: {deptPrintLabel}</p>
+                <p>Periode: {periodExportLabel(reportDateFrom, reportDateTo)}</p>
+                <p>Status: {progressExportLabel(activityProgress)}</p>
+                <p>Dicetak: {printedAt || "—"}</p>
               </div>
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className="border-b border-line text-xs text-ink-muted uppercase">
-                    <th className="py-2 pr-2 font-medium">No</th>
-                    <th className="py-2 pr-2 font-medium">Jenis</th>
-                    <th className="py-2 pr-2 font-medium">Judul</th>
-                    <th className="py-2 pr-2 font-medium">Status</th>
-                    <th className="py-2 pr-2 font-medium">Tanggal</th>
-                    <th className="py-2 pr-2 font-medium">PIC</th>
-                    <th className="py-2 pr-2 font-medium">Fungsi KPI</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {printActivities.length === 0 ? (
-                    <tr>
-                      <td colSpan={7} className="py-4 text-ink-muted">
-                        Tidak ada kegiatan untuk dicetak.
-                      </td>
-                    </tr>
-                  ) : (
-                    printActivities.map((a, i) => (
-                      <tr key={a.id} className="border-b border-line align-top">
-                        <td className="py-2 pr-2">{i + 1}</td>
-                        <td className="py-2 pr-2">
-                          {ACTIVITY_FREQUENCY[a.frequency || "daily"]}
-                        </td>
-                        <td className="py-2 pr-2 font-medium">{a.title}</td>
-                        <td className="py-2 pr-2">
-                          {ACTIVITY_STATUS[a.status]}
-                        </td>
-                        <td className="py-2 pr-2">
-                          {a.activityDate
-                            ? new Date(a.activityDate).toLocaleDateString(
-                                "id-ID",
-                              )
-                            : "—"}
-                        </td>
-                        <td className="py-2 pr-2">
-                          {staffName(a.assigneeStaffId)}
-                          {collaboratorLabel(a.collaboratorStaffIds)
-                            ? ` · ${collaboratorLabel(a.collaboratorStaffIds)}`
-                            : ""}
-                        </td>
-                        <td className="py-2 pr-2 text-ink-muted">
-                          {fnName(a.kpiFunctionId)}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
+              {printActivities.length === 0 ? (
+                <p className="mt-4 text-sm text-ink-muted">
+                  Tidak ada kegiatan untuk dicetak.
+                </p>
+              ) : (
+                printReportGroups(printActivities).map((group) => (
+                  <div key={group.label} className="mt-4">
+                    <p className="mb-1.5 text-sm font-semibold text-slate-900">
+                      {group.label} ({group.items.length})
+                    </p>
+                    <table className="print-report-table w-full text-left text-[11px]">
+                      <colgroup>
+                        <col className="w-[5%]" />
+                        <col className="w-[27%]" />
+                        <col className="w-[28%]" />
+                        <col className="w-[11%]" />
+                        <col className="w-[13%]" />
+                        <col className="w-[16%]" />
+                      </colgroup>
+                      <thead>
+                        <tr>
+                          <th>No</th>
+                          <th>Kegiatan</th>
+                          <th>Remark / Deskripsi</th>
+                          <th>Status</th>
+                          <th>Tanggal</th>
+                          <th>PIC</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {group.items.map((a, i) => (
+                          <tr key={a.id}>
+                            <td>{i + 1}</td>
+                            <td className="font-medium">
+                              {activityReportTitle(a.title)}
+                            </td>
+                            <td className="whitespace-pre-wrap text-slate-600">
+                              {activityRemark(a.description) || "—"}
+                            </td>
+                            <td className="whitespace-nowrap">
+                              {ACTIVITY_STATUS[a.status]}
+                            </td>
+                            <td className="whitespace-nowrap">
+                              {a.activityDate
+                                ? new Date(a.activityDate).toLocaleDateString(
+                                    "id-ID",
+                                  )
+                                : "—"}
+                            </td>
+                            <td
+                              className={
+                                collaboratorLabel(a.collaboratorStaffIds)
+                                  ? ""
+                                  : "whitespace-nowrap"
+                              }
+                            >
+                              {staffName(a.assigneeStaffId)}
+                              {collaboratorLabel(a.collaboratorStaffIds)
+                                ? ` · ${collaboratorLabel(a.collaboratorStaffIds)}`
+                                : ""}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ))
+              )}
             </div>
 
-            <div className="grid gap-4 print:hidden lg:grid-cols-[1fr_1.1fr]">
+            ) : null}
+
+            {activityFormOpen ? (
+            <div className="print:hidden">
             {currentDept?.code === "MKT" &&
             activityFreq === "daily" &&
             (!editingActivity || editingActivity.detail) ? (
@@ -3122,7 +3388,7 @@ export function DepartmentKpiWorkspace({
                 saving={saving}
                 showCancel={Boolean(editingActivity)}
                 onCancel={() => {
-                  setEditingActivity(null);
+                  closeActivityForm();
                   setError(null);
                 }}
                 onSubmit={(detail, assigneeStaffId) =>
@@ -3150,28 +3416,55 @@ export function DepartmentKpiWorkspace({
               className="space-y-3"
             >
               <h3 className="font-semibold">
-                {editingActivity
-                  ? `Edit kegiatan ${ACTIVITY_FREQUENCY[activityFreq].toLowerCase()}`
-                  : `Tambah kegiatan ${ACTIVITY_FREQUENCY[activityFreq].toLowerCase()}`}
+                {editingActivity ? "Edit kegiatan" : "Tambah kegiatan"}
               </h3>
-              <label className="block space-y-1">
-                <span className="text-xs text-ink-muted">Nama karyawan</span>
-                <input
-                  disabled
-                  tabIndex={-1}
-                  value={
-                    activityOwnerUsername
-                      ? `${activityOwnerName} (${activityOwnerUsername})`
-                      : activityOwnerName
-                  }
-                  className="w-full cursor-not-allowed rounded-xl border border-line bg-bg-elevated px-3 py-2 text-sm text-ink-muted opacity-60"
-                />
-              </label>
+              <EmployeeNameField
+                canPick={canPickEmployeeName}
+                value={activityOwnerPick}
+                display={
+                  activityOwnerUsername
+                    ? `${activityOwnerName} (${activityOwnerUsername})`
+                    : activityOwnerName
+                }
+                options={employeePickOptions}
+                onChange={setActivityOwnerPick}
+              />
+              {currentDept?.code === "IT" ? (
+                <div className="flex gap-1 rounded-xl bg-bg-elevated p-1">
+                  {(
+                    [
+                      ["daily", "Activity harian"],
+                      ["pending", "Pekerjaan Pending"],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setActivityReportSection(id)}
+                      className={`flex-1 rounded-lg px-3 py-1.5 text-sm font-medium ${
+                        activityReportSection === id
+                          ? "bg-brand text-white"
+                          : "text-ink-muted hover:bg-white"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
               <input
                 name="title"
                 required
-                defaultValue={editingActivity?.title ?? ""}
-                placeholder="Judul kegiatan"
+                defaultValue={
+                  editingActivity
+                    ? currentDept?.code === "IT"
+                      ? activityReportTitle(editingActivity.title)
+                      : editingActivity.title
+                    : ""
+                }
+                placeholder={
+                  currentDept?.code === "IT" ? "Activity" : "Judul kegiatan"
+                }
                 className="w-full rounded-xl border border-line bg-bg-elevated px-3 py-2"
               />
               <div className="space-y-1">
@@ -3237,7 +3530,9 @@ export function DepartmentKpiWorkspace({
                   name="description"
                   rows={2}
                   defaultValue={editingActivity?.description ?? ""}
-                  placeholder="Detail kegiatan"
+                  placeholder={
+                    currentDept?.code === "IT" ? "Remarks" : "Detail kegiatan"
+                  }
                   className="w-full rounded-xl border border-line bg-bg-elevated px-3 py-2"
                 />
               ) : null}
@@ -3386,12 +3681,7 @@ export function DepartmentKpiWorkspace({
                   <button
                     type="button"
                     onClick={() => {
-                      setEditingActivity(null);
-                      setScoreIndicatorId("");
-                      setCollaboratorStaffIds([]);
-                      setCollaboratorQuery("");
-                      setCollaboratorPage(1);
-                      clearPendingUploads();
+                      closeActivityForm();
                     }}
                     className="rounded-xl border border-line px-4 py-2 text-sm"
                   >
@@ -3401,16 +3691,24 @@ export function DepartmentKpiWorkspace({
               </div>
             </form>
             )}
-            <div className="space-y-2">
+            </div>
+            ) : null}
+
+            {!activityFormOpen ? (
+            <div className="space-y-2 print:hidden">
+              {importNote ? (
+                <p className="text-xs text-ink-muted print:hidden">{importNote}</p>
+              ) : null}
+              <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1">
                 {PROGRESS_FILTERS.map((f) => {
                   const count =
                     f.id === "pending"
                       ? pendingActivityCount
                       : f.id === "done"
-                        ? freqActivities.filter((a) => a.status === "done")
+                        ? datedActivities.filter((a) => a.status === "done")
                             .length
-                        : freqActivities.length;
+                        : datedActivities.length;
                   return (
                     <button
                       key={f.id}
@@ -3428,20 +3726,80 @@ export function DepartmentKpiWorkspace({
                   );
                 })}
               </div>
-              {freqActivities.length === 0 ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="flex items-center gap-2 text-xs text-ink-muted">
+                  Hapus per hari
+                  <input
+                    type="date"
+                    value={deleteDay}
+                    onChange={(e) => setDeleteDay(e.target.value)}
+                    className="rounded-lg border border-line bg-bg-elevated px-2 py-1 text-xs text-ink"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => void removeActivitiesByDay()}
+                  disabled={deleteDayActivities.length === 0}
+                  className="rounded-lg border border-danger/30 px-2.5 py-1 text-xs font-medium text-danger hover:bg-danger-soft disabled:opacity-50"
+                >
+                  Hapus {deleteDayActivities.length} kegiatan
+                </button>
+              </div>
+              </div>
+              {deptActivities.length === 0 ? (
                 <p className="text-sm text-ink-muted">
-                  Belum ada kegiatan {ACTIVITY_FREQUENCY[activityFreq].toLowerCase()}.
+                  Belum ada kegiatan.
+                </p>
+              ) : datedActivities.length === 0 ? (
+                <p className="text-sm text-ink-muted">
+                  Tidak ada kegiatan pada rentang tanggal ini.
                 </p>
               ) : filteredActivities.length === 0 ? (
                 <p className="text-sm text-ink-muted">
                   {activityProgress === "pending"
-                    ? `Tidak ada kegiatan ${ACTIVITY_FREQUENCY[activityFreq].toLowerCase()} yang masih pending.`
+                    ? "Tidak ada kegiatan yang masih pending."
                     : activityProgress === "done"
-                      ? `Belum ada kegiatan ${ACTIVITY_FREQUENCY[activityFreq].toLowerCase()} selesai.`
-                      : `Belum ada kegiatan ${ACTIVITY_FREQUENCY[activityFreq].toLowerCase()}.`}
+                      ? "Belum ada kegiatan selesai."
+                      : "Belum ada kegiatan."}
                 </p>
               ) : (
-                filteredActivities.map((a) => {
+                (currentDept?.code === "IT"
+                  ? [
+                      {
+                        title: "Activity harian",
+                        items: filteredActivities.filter(
+                          (item) => !isPendingReportTitle(item.title),
+                        ),
+                      },
+                      {
+                        title: "Pekerjaan Pending",
+                        items: filteredActivities.filter((item) =>
+                          isPendingReportTitle(item.title),
+                        ),
+                      },
+                    ]
+                  : [{ title: "", items: filteredActivities }]
+                ).map((group) => {
+                  const pageItems = group.items.filter((item) =>
+                    pagedActivityIds.has(item.id),
+                  );
+                  if (group.items.length > 0 && pageItems.length === 0) {
+                    return null;
+                  }
+                  return (
+                  <div key={group.title || "kegiatan"} className="space-y-2">
+                    {group.title ? (
+                      <p className="pt-1 text-sm font-semibold">{group.title}</p>
+                    ) : null}
+                    {group.items.length === 0 ? (
+                      <p className="text-sm text-ink-muted">
+                        Belum ada {group.title.toLowerCase() || "kegiatan"}.
+                      </p>
+                    ) : (
+                      pageItems.map((a) => {
+                        const index = group.items.findIndex(
+                          (item) => item.id === a.id,
+                        );
                   const aWaReports = waReports.filter((w) => w.activityId === a.id);
                   return (
                     <div
@@ -3454,7 +3812,12 @@ export function DepartmentKpiWorkspace({
                           className="min-w-0 flex-1 text-left"
                         >
                           <div className="flex flex-wrap items-center gap-2">
-                            <p className="font-medium hover:underline">{a.title}</p>
+                            <span className="w-5 shrink-0 text-sm font-medium text-ink-muted">
+                              {index + 1}
+                            </span>
+                            <p className="font-medium hover:underline">
+                              {activityReportTitle(a.title)}
+                            </p>
                             {aWaReports.length > 0 ? (
                               <span
                                 className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-600/30 dark:text-emerald-300"
@@ -3492,6 +3855,11 @@ export function DepartmentKpiWorkspace({
                               ? ` · ${a.documents.length} dokumen`
                               : ""}
                           </p>
+                          {currentDept?.code === "IT" && activityRemark(a.description) ? (
+                            <p className="mt-1 whitespace-pre-wrap text-xs text-ink-muted">
+                              Remarks: {activityRemark(a.description)}
+                            </p>
+                          ) : null}
                           <p className="mt-1 text-[11px] text-ink-muted">
                             Klik untuk buka halaman detail
                           </p>
@@ -3522,9 +3890,7 @@ export function DepartmentKpiWorkspace({
                           <button
                             type="button"
                             onClick={() => {
-                              setEditingActivity(a);
-                              clearPendingUploads();
-                              setError(null);
+                              openActivityForm(a);
                             }}
                             className="text-xs text-brand hover:underline"
                           >
@@ -3541,10 +3907,96 @@ export function DepartmentKpiWorkspace({
                       </div>
                     </div>
                   );
+                      })
+                    )}
+                  </div>
+                  );
                 })
               )}
+              {activityListOrdered.length > ACTIVITY_LIST_PAGE_SIZE ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 print:hidden">
+                  <p className="text-xs text-ink-muted">
+                    Halaman {activityListCurrentPage} dari {activityListPageCount}
+                    {" · "}
+                    {activityListStart + 1}–
+                    {Math.min(
+                      activityListStart + ACTIVITY_LIST_PAGE_SIZE,
+                      activityListOrdered.length,
+                    )}{" "}
+                    dari {activityListOrdered.length}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={activityListCurrentPage <= 1}
+                      onClick={() => setActivityListPage(1)}
+                      className="rounded-lg border border-line px-2.5 py-1.5 text-sm disabled:cursor-not-allowed disabled:opacity-40"
+                      aria-label="Halaman awal"
+                      title="Halaman awal"
+                    >
+                      «
+                    </button>
+                    <button
+                      type="button"
+                      disabled={activityListCurrentPage <= 1}
+                      onClick={() =>
+                        setActivityListPage(Math.max(1, activityListCurrentPage - 1))
+                      }
+                      className="rounded-lg border border-line px-2.5 py-1.5 text-sm disabled:cursor-not-allowed disabled:opacity-40"
+                      aria-label="Halaman sebelumnya"
+                      title="Halaman sebelumnya"
+                    >
+                      ‹
+                    </button>
+                    {Array.from(
+                      { length: activityListPageCount },
+                      (_, index) => index + 1,
+                    ).map((page) => (
+                      <button
+                        key={page}
+                        type="button"
+                        onClick={() => setActivityListPage(page)}
+                        className={`min-w-8 rounded-lg px-2 py-1.5 text-xs font-medium ${
+                          page === activityListCurrentPage
+                            ? "bg-brand text-white"
+                            : "border border-line hover:bg-bg"
+                        }`}
+                      >
+                        {page}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      disabled={activityListCurrentPage >= activityListPageCount}
+                      onClick={() =>
+                        setActivityListPage(
+                          Math.min(
+                            activityListPageCount,
+                            activityListCurrentPage + 1,
+                          ),
+                        )
+                      }
+                      className="rounded-lg border border-line px-2.5 py-1.5 text-sm disabled:cursor-not-allowed disabled:opacity-40"
+                      aria-label="Halaman berikutnya"
+                      title="Halaman berikutnya"
+                    >
+                      ›
+                    </button>
+                    <button
+                      type="button"
+                      disabled={activityListCurrentPage >= activityListPageCount}
+                      onClick={() => setActivityListPage(activityListPageCount)}
+                      className="rounded-lg border border-line px-2.5 py-1.5 text-sm disabled:cursor-not-allowed disabled:opacity-40"
+                      aria-label="Halaman akhir"
+                      title="Halaman akhir"
+                    >
+                      »
+                    </button>
+                  </div>
+                </div>
+              ) : null}
             </div>
-            </div>
+            ) : null}
           </div>
         ) : null}
 

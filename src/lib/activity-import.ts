@@ -109,6 +109,7 @@ function columnKey(header: string): Col | null {
   if (h.includes("prioritas follow")) return "title";
   if (
     h === "activity" ||
+    h === "activty" ||
     h === "aktivitas" ||
     h === "kegiatan" ||
     h.startsWith("judul")
@@ -682,7 +683,13 @@ export function parseActivityGrid(
 
     const rowDate =
       columns.date != null ? parseDate(cells[columns.date] ?? "") : null;
-    const rowTitle = titleFor(section, titleCell, activityKind);
+    const rowNo = columns.no != null ? (cells[columns.no] ?? "").trim() : "";
+    const baseTitle = titleFor(section, titleCell, activityKind);
+    const numberedTitle = /^\d+$/.test(rowNo)
+      ? `${rowNo}. ${baseTitle}`
+      : baseTitle;
+    const rowTitle =
+      section === "pending" ? `Pending ${numberedTitle}` : numberedTitle;
     const description = lines.join("\n");
     drafts.push({
       title: rowTitle,
@@ -864,6 +871,7 @@ export function importActivitiesFromExcel(
   input: {
     departmentId: string;
     frequency?: string | null;
+    defaultAssigneeStaffId?: string | null;
   },
 ): {
   activities: KpiActivity[];
@@ -916,7 +924,13 @@ export function importActivitiesFromExcel(
   if (drafts.length === 0) {
     return emptyImport(warnings);
   }
-  return saveActivityDrafts(drafts, warnings, department, frequency);
+  return saveActivityDrafts(
+    drafts,
+    warnings,
+    department,
+    frequency,
+    input.defaultAssigneeStaffId ?? null,
+  );
 }
 
 export async function importActivitiesFromUpload(
@@ -925,6 +939,7 @@ export async function importActivitiesFromUpload(
   input: {
     departmentId: string;
     frequency?: string | null;
+    defaultAssigneeStaffId?: string | null;
   },
 ): Promise<{
   activities: KpiActivity[];
@@ -942,6 +957,7 @@ async function importActivitiesFromWord(
   input: {
     departmentId: string;
     frequency?: string | null;
+    defaultAssigneeStaffId?: string | null;
   },
 ): Promise<{
   activities: KpiActivity[];
@@ -982,7 +998,13 @@ async function importActivitiesFromWord(
   }
   const parsed = parseActivityGrid("Dokumen", rows);
   if (parsed.drafts.length === 0) return emptyImport(parsed.warnings);
-  return saveActivityDrafts(parsed.drafts, parsed.warnings, department, frequency);
+  return saveActivityDrafts(
+    parsed.drafts,
+    parsed.warnings,
+    department,
+    frequency,
+    input.defaultAssigneeStaffId ?? null,
+  );
 }
 
 function emptyImport(warnings: string[]) {
@@ -1036,6 +1058,7 @@ function saveActivityDrafts(
   warnings: string[],
   department: Department,
   frequency: KpiActivityFrequency,
+  defaultAssigneeStaffId: string | null,
 ) {
   const staff = listStaff().filter(
     (item) => item.active && item.departmentId === department.id,
@@ -1070,7 +1093,11 @@ function saveActivityDrafts(
       blankReports += 1;
       continue;
     }
-    const assignee = resolveStaff(staff, draft.assigneeName, warnings);
+    const assignee =
+      resolveStaff(staff, draft.assigneeName, warnings) ??
+      (defaultAssigneeStaffId
+        ? staff.find((item) => item.id === defaultAssigneeStaffId) ?? null
+        : null);
     const kpiFunction = resolveFunction(functions, draft.functionName, warnings);
     const project = resolveProject(projects, draft.projectName, warnings);
     const key = duplicateKey(draft.title, draft.activityDate, draft.status, frequency);
@@ -1176,9 +1203,14 @@ function aoa(rows: string[][]): XLSX.WorkSheet {
   return XLSX.utils.aoa_to_sheet(rows);
 }
 
-export function buildActivityImportTemplate(kind: ActivityTemplateKind): Buffer {
+export function buildActivityImportTemplate(
+  kind: ActivityTemplateKind,
+  variant: "default" | "wisnu" = "default",
+): Buffer {
   const wb = XLSX.utils.book_new();
-  if (kind === "it") {
+  if (kind === "it" && variant === "wisnu") {
+    XLSX.utils.book_append_sheet(wb, aoa(wisnuItRows()), "Activity Daily");
+  } else if (kind === "it") {
     XLSX.utils.book_append_sheet(wb, aoa(itRows()), "Activity Daily");
   } else if (kind === "marketing") {
     XLSX.utils.book_append_sheet(wb, aoa(salesVisitRows()), "Sales Kunjungan");
@@ -1194,7 +1226,12 @@ export function buildActivityImportTemplate(kind: ActivityTemplateKind): Buffer 
   return XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer;
 }
 
-export function templateFilename(kind: ActivityTemplateKind, dept: Department): string {
+export function templateFilename(
+  kind: ActivityTemplateKind,
+  dept: Department,
+  variant: "default" | "wisnu" = "default",
+): string {
+  if (variant === "wisnu") return "template-kegiatan-wisnu.xlsx";
   const slug = dept.code.toLowerCase().replace(/[^a-z0-9]+/g, "-") || kind;
   return `template-kegiatan-${slug}.xlsx`;
 }
@@ -1213,6 +1250,18 @@ function itRows(): string[][] {
     ["Date", ""],
     ["No", "Activity", "Company", "Status", "Remarks"],
     ...blank(8, 5),
+    ["Pekerjaan Pending"],
+    ...blank(8, 5),
+  ];
+}
+
+/** Template Activity Daily khusus user Wisnu: satu baris per nomor urut. */
+function wisnuItRows(): string[][] {
+  return [
+    ["Activity Daily Divisi IT"],
+    ["Date", ""],
+    ["No", "Activity", "Company", "Status", "Remarks"],
+    ...blank(12, 5),
     ["Pekerjaan Pending"],
     ...blank(8, 5),
   ];
@@ -1321,6 +1370,9 @@ function guideRows(kind: ActivityTemplateKind): string[][] {
   if (kind === "it") {
     lines.push(
       "Template IT: isi Activity. Company, Status, dan Remarks boleh kosong. Bagian Pekerjaan Pending masuk sebagai kegiatan berjalan.",
+    );
+    lines.push(
+      "Setiap nomor urut menjadi satu kegiatan. Status Done/Selesai = selesai. Status lain atau kosong mengikuti bagian laporan.",
     );
   } else if (kind === "marketing") {
     lines.push(

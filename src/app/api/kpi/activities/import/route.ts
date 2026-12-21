@@ -54,6 +54,10 @@ export async function POST(req: NextRequest) {
     const imported = await importActivitiesFromUpload(buffer, file.name, {
       departmentId,
       frequency,
+      defaultAssigneeStaffId:
+        user.username?.trim().toLowerCase() === "wisnu"
+          ? user.staffId ?? null
+          : null,
     });
     if (imported.error) {
       return NextResponse.json(
