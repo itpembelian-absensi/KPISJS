@@ -38,8 +38,8 @@ export function usesJobListTiming(
   return (user?.username ?? "").trim().toLowerCase() === "apri";
 }
 
-export function parseClockTime(raw: string): string {
-  const text = raw.trim();
+export function parseClockTime(raw: string | null | undefined): string {
+  const text = String(raw ?? "").trim();
   if (!text) return "";
   const iso = text.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
   if (iso) {
@@ -66,12 +66,15 @@ export function parseTimeRange(raw: string): { startTime: string; endTime: strin
   };
 }
 
-export function formatClockLabel(value: string): string {
-  const time = parseClockTime(value);
+export function formatClockLabel(value: string | null | undefined): string {
+  const time = parseClockTime(value ?? "");
   return time ? time.replace(":", ".") : "";
 }
 
-export function formatTimeRange(startTime: string, endTime: string): string {
+export function formatTimeRange(
+  startTime: string | null | undefined,
+  endTime: string | null | undefined,
+): string {
   const start = formatClockLabel(startTime);
   const end = formatClockLabel(endTime);
   if (start && end) return `${start} – ${end}`;

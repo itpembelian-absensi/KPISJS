@@ -186,6 +186,7 @@ export async function buildActivityReportPdf(input: {
   periodLabel: string;
   progressLabel: string;
   generatedAt: string;
+  includeTime?: boolean;
 }): Promise<Buffer> {
   const doc = new PDFDocument({
     size: "A4",
@@ -213,9 +214,11 @@ export async function buildActivityReportPdf(input: {
   doc.text(`Dicetak: ${input.generatedAt}`);
   doc.moveDown(0.8);
 
-  const includeTime = input.groups.some((group) =>
-    group.rows.some((row) => row.timeLabel && row.timeLabel !== "—"),
-  );
+  const includeTime =
+    input.includeTime ??
+    input.groups.some((group) =>
+      group.rows.some((row) => row.timeLabel && row.timeLabel !== "—"),
+    );
   const columns = reportColumns(includeTime);
 
   for (const group of input.groups) {

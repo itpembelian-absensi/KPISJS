@@ -164,6 +164,13 @@ export async function GET(req: NextRequest) {
   }
 
   if (format === "pdf") {
+    const includeTime = activities.some((activity) => {
+      const owner = staff.find((member) => member.id === activity.assigneeStaffId);
+      return (
+        usesJobListTiming(owner) ||
+        Boolean(activity.startTime || activity.endTime)
+      );
+    });
     const buffer = await buildActivityReportPdf({
       groups,
       companyName: getCompanyName() || "PT SAHABAT JAYA SUKSES",
@@ -173,6 +180,7 @@ export async function GET(req: NextRequest) {
       periodLabel: periodText,
       progressLabel: progressText,
       generatedAt,
+      includeTime,
     });
     const filename = `kegiatan-${from}-${to}-${progressKey}.pdf`;
     return new NextResponse(new Uint8Array(buffer), {

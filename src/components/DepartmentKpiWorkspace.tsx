@@ -2381,10 +2381,14 @@ export function DepartmentKpiWorkspace({
         collaboratorStaffIds: projectCollaboratorStaffIds,
         startDate: fd.get("startDate") || null,
         endDate: fd.get("endDate") || null,
-        startTime: showProjectTiming ? fd.get("startTime") || "" : "",
-        endTime: showProjectTiming ? fd.get("endTime") || "" : "",
-        priority: showProjectTiming ? fd.get("priority") || "" : "",
-        unit: showProjectTiming ? fd.get("unit") || "" : "",
+        ...(showProjectTiming
+          ? {
+              startTime: String(fd.get("startTime") || ""),
+              endTime: String(fd.get("endTime") || ""),
+              priority: String(fd.get("priority") || ""),
+              unit: String(fd.get("unit") || ""),
+            }
+          : {}),
         progressPercent: fd.get("progressPercent"),
       }),
     });
@@ -2644,10 +2648,14 @@ export function DepartmentKpiWorkspace({
           : editingActivity?.assigneeStaffId || sessionUser?.staffId || null,
         collaboratorStaffIds,
         activityDate: fd.get("activityDate") || null,
-        startTime: fd.get("startTime") || "",
-        endTime: fd.get("endTime") || "",
-        priority: fd.get("priority") || "",
-        unit: fd.get("unit") || "",
+        ...(showActivityTiming
+          ? {
+              startTime: String(fd.get("startTime") || ""),
+              endTime: String(fd.get("endTime") || ""),
+              priority: String(fd.get("priority") || ""),
+              unit: String(fd.get("unit") || ""),
+            }
+          : {}),
       }),
     });
     const data = await res.json().catch(() => ({}));
