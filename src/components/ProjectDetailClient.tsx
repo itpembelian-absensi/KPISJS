@@ -3,6 +3,11 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { formatTimeRange } from "@/lib/staff-timing";
+import {
+  delayCauseLabel,
+  difficultyLabel,
+  resolvedDifficultyLevel,
+} from "@/lib/work-kpi";
 import type {
   Department,
   KpiActivity,
@@ -122,6 +127,44 @@ export function ProjectDetailClient({
             <div>
               <dt className="text-xs text-ink-muted">Unit</dt>
               <dd className="mt-0.5 font-medium">{project.unit}</dd>
+            </div>
+          ) : null}
+          <div>
+            <dt className="text-xs text-ink-muted">Kategori</dt>
+            <dd className="mt-0.5 font-medium">{project.workCategory || "Proyek"}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-ink-muted">Tingkat kesulitan</dt>
+            <dd className="mt-0.5 font-medium">
+              {difficultyLabel(
+                resolvedDifficultyLevel({
+                  kind: "project",
+                  workCategory: project.workCategory,
+                  difficultyLevel: project.difficultyLevel,
+                }),
+              )}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs text-ink-muted">Selesai aktual</dt>
+            <dd className="mt-0.5 font-medium">
+              {project.completedDate
+                ? new Date(project.completedDate).toLocaleDateString("id-ID")
+                : "—"}
+            </dd>
+          </div>
+          {project.delayCause ? (
+            <div>
+              <dt className="text-xs text-ink-muted">Penyebab keterlambatan</dt>
+              <dd className="mt-0.5 font-medium">
+                {delayCauseLabel(project.delayCause)}
+              </dd>
+            </div>
+          ) : null}
+          {project.qualityScore != null ? (
+            <div>
+              <dt className="text-xs text-ink-muted">Kualitas hasil</dt>
+              <dd className="mt-0.5 font-medium">{project.qualityScore}</dd>
             </div>
           ) : null}
         </dl>

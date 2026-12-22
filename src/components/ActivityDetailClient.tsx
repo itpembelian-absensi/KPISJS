@@ -5,6 +5,11 @@ import { ActivityPhotoSlider } from "@/components/ActivityPhotoSlider";
 import { ActivityDocumentList } from "@/components/ActivityDocumentList";
 import { formatTimeRange } from "@/lib/staff-timing";
 import {
+  delayCauseLabel,
+  difficultyLabel,
+  resolvedDifficultyLevel,
+} from "@/lib/work-kpi";
+import {
   activityCompanyName,
   activityDisplayTitle,
   activityRemarkText,
@@ -316,6 +321,52 @@ export function ActivityDetailClient({
             <div>
               <dt className="text-xs text-ink-muted">Unit</dt>
               <dd className="mt-0.5 font-medium">{activity.unit}</dd>
+            </div>
+          ) : null}
+          <div>
+            <dt className="text-xs text-ink-muted">Kategori</dt>
+            <dd className="mt-0.5 font-medium">{activity.workCategory || "—"}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-ink-muted">Tingkat kesulitan</dt>
+            <dd className="mt-0.5 font-medium">
+              {difficultyLabel(
+                resolvedDifficultyLevel({
+                  kind: "activity",
+                  workCategory: activity.workCategory,
+                  difficultyLevel: activity.difficultyLevel,
+                }),
+              )}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs text-ink-muted">Target selesai</dt>
+            <dd className="mt-0.5 font-medium">
+              {activity.dueDate
+                ? new Date(activity.dueDate).toLocaleDateString("id-ID")
+                : "—"}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs text-ink-muted">Selesai aktual</dt>
+            <dd className="mt-0.5 font-medium">
+              {activity.completedDate
+                ? new Date(activity.completedDate).toLocaleDateString("id-ID")
+                : "—"}
+            </dd>
+          </div>
+          {activity.delayCause ? (
+            <div>
+              <dt className="text-xs text-ink-muted">Penyebab keterlambatan</dt>
+              <dd className="mt-0.5 font-medium">
+                {delayCauseLabel(activity.delayCause)}
+              </dd>
+            </div>
+          ) : null}
+          {activity.qualityScore != null ? (
+            <div>
+              <dt className="text-xs text-ink-muted">Kualitas hasil</dt>
+              <dd className="mt-0.5 font-medium">{activity.qualityScore}</dd>
             </div>
           ) : null}
           <div>

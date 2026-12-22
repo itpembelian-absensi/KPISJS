@@ -7,7 +7,9 @@ import { ActivityPhotoSlider } from "@/components/ActivityPhotoSlider";
 import { ActivityDocumentList } from "@/components/ActivityDocumentList";
 import { ActivityExportBar } from "@/components/ActivityExportBar";
 import { DailyReportForm } from "@/components/DailyReportForm";
+import { JobAssessmentFields } from "@/components/JobAssessmentFields";
 import { JobListTimingFields } from "@/components/JobListTimingFields";
+import { WorkKpiScorePanel } from "@/components/WorkKpiScorePanel";
 import { reportTitle, summarizeDailyReport } from "@/lib/daily-report";
 import { hasActivityField } from "@/lib/activity-fields";
 import { formatTimeRange, usesJobListTiming } from "@/lib/staff-timing";
@@ -54,6 +56,15 @@ import {
   jabatanOwnsScoreSheet,
 } from "@/lib/kpi-score-compute";
 import { formatScore, kpiGrade } from "@/lib/kpi-grade";
+import {
+  PROJECT_DIFFICULTY_LEVEL,
+  PROJECT_WORK_CATEGORY,
+  difficultyLabel,
+  meetingItemCompletedDate,
+  meetingItemWorkStatus,
+  resolvedDifficultyLevel,
+  type WorkKpiJob,
+} from "@/lib/work-kpi";
 import { KpiAmbangPanel } from "@/components/KpiAmbangPanel";
 import {
   groupKpiFunctions,
@@ -89,6 +100,7 @@ import type {
   KpiIndicatorActual,
   KpiProject,
   KpiScoreIndicator,
+  MeetingNote,
   KpiWaReport,
   MasterEntity,
   StaffMember,
@@ -533,6 +545,7 @@ export function DepartmentKpiWorkspace({
   functions: initialFunctions,
   projects: initialProjects,
   activities: initialActivities,
+  meetings = [],
   initialWaReports = [],
   assessments: initialAssessments,
   disciplineSummaries: initialDiscipline,
@@ -561,6 +574,7 @@ export function DepartmentKpiWorkspace({
   functions: KpiFunction[];
   projects: KpiProject[];
   activities: KpiActivity[];
+  meetings?: MeetingNote[];
   initialWaReports?: KpiWaReport[];
   assessments: KpiAssessment[];
   disciplineSummaries: DisciplineRow[];
@@ -1852,6 +1866,130 @@ export function DepartmentKpiWorkspace({
     scoreStaffId,
   ]);
 
+  const workKpiJobs = useMemo(() => {
+    const inPeriod = (date: string | null | undefined, createdAt: string) => {
+      if (scorePeriod === "all") return true;
+      const range = disciplinePeriodRange(scorePeriod);
+      const day = (date || createdAt).slice(0, 10);
+      return day >= range.start && day <= range.end;
+    };
+    const staffIds =
+      scoreStaffId === "all"
+        ? new Set(kpiDeptStaff.map((member) => member.id))
+        : new Set([scoreStaffId]);
+    const owns = (ownerId: string | null, collaborators: string[]) =>
+      Boolean(ownerId && staffIds.has(ownerId)) ||
+      collaborators.some((id) => staffIds.has(id));
+
+    const activityJobs: WorkKpiJob[] = activities
+      .filter((activity) => {
+        if (activity.status === "cancelled") return false;
+        if (!owns(activity.assigneeStaffId, activity.collaboratorStaffIds ?? [])) {
+          return false;
+        }
+        if (scoreStaffId === "all" && activity.departmentId !== deptId) {
+          const collabHere = (activity.collaboratorStaffIds ?? []).some((id) =>
+            staffIds.has(id),
+          );
+          if (!collabHere) return false;
+        }
+        return inPeriod(activity.activityDate, activity.createdAt);
+      })
+      .map((activity) => ({
+        id: activity.id,
+        title: activity.title,
+        kind: "activity" as const,
+        status: activity.status,
+        workCategory: activity.workCategory,
+        difficultyLevel: activity.difficultyLevel,
+        dueDate: activity.dueDate || null,
+        completedDate: activity.completedDate || null,
+        delayCause: activity.delayCause,
+        qualityScore: activity.qualityScore,
+      }));
+
+    const linkedProjectIds = new Set(
+      activities
+        .filter((activity) => activity.projectId && activity.status !== "cancelled")
+        .map((activity) => activity.projectId as string),
+    );
+
+    const projectJobs: WorkKpiJob[] = projects
+      .filter((project) => {
+        if (project.status === "cancelled") return false;
+        if (linkedProjectIds.has(project.id)) return false;
+        if (!owns(project.ownerStaffId, project.collaboratorStaffIds ?? [])) {
+          return false;
+        }
+        if (scoreStaffId === "all" && project.departmentId !== deptId) {
+          const collabHere = (project.collaboratorStaffIds ?? []).some((id) =>
+            staffIds.has(id),
+          );
+          if (!collabHere) return false;
+        }
+        return inPeriod(project.startDate || project.endDate, project.createdAt);
+      })
+      .map((project) => ({
+        id: project.id,
+        title: project.title,
+        kind: "project" as const,
+        status: project.status,
+        workCategory: project.workCategory,
+        difficultyLevel: project.difficultyLevel,
+        dueDate: project.endDate,
+        completedDate: project.completedDate || null,
+        delayCause: project.delayCause,
+        qualityScore: project.qualityScore,
+        progressPercent: project.progressPercent,
+      }));
+
+    const meetingItems = new Map<
+      string,
+      (typeof meetings)[number]["items"][number]
+    >();
+    for (const meeting of meetings) {
+      for (const item of [...meeting.items, ...meeting.linkedItems]) {
+        meetingItems.set(item.id, item);
+      }
+    }
+    const meetingJobs: WorkKpiJob[] = [...meetingItems.values()]
+      .filter((item) => {
+        const owners = item.ownerStaffIds ?? [];
+        if (!owners.some((id) => staffIds.has(id))) return false;
+        if (scoreStaffId === "all") {
+          const itemDepts = item.departmentIds ?? [];
+          const inDept =
+            itemDepts.length === 0 ||
+            itemDepts.includes("*") ||
+            itemDepts.includes(deptId);
+          if (!inDept) return false;
+        }
+        return inPeriod(item.dueDate || item.startDate, item.createdAt);
+      })
+      .map((item) => ({
+        id: item.id,
+        title: item.topic,
+        kind: "meeting" as const,
+        status: meetingItemWorkStatus(item.status),
+        workCategory: PROJECT_WORK_CATEGORY,
+        difficultyLevel: PROJECT_DIFFICULTY_LEVEL,
+        dueDate: item.dueDate || null,
+        completedDate: meetingItemCompletedDate(item) || null,
+        delayCause: "",
+        qualityScore: null,
+      }));
+
+    return [...activityJobs, ...projectJobs, ...meetingJobs];
+  }, [
+    activities,
+    projects,
+    meetings,
+    deptId,
+    kpiDeptStaff,
+    scorePeriod,
+    scoreStaffId,
+  ]);
+
   const scorePeriods = useMemo(() => {
     const set = new Set<string>();
     for (const d of deptDiscipline) set.add(d.periodLabel);
@@ -2401,6 +2539,11 @@ export function DepartmentKpiWorkspace({
               unit: String(fd.get("unit") || ""),
             }
           : {}),
+        workCategory: String(fd.get("workCategory") || ""),
+        difficultyLevel: String(fd.get("difficultyLevel") || ""),
+        completedDate: String(fd.get("completedDate") || ""),
+        delayCause: String(fd.get("delayCause") || ""),
+        qualityScore: String(fd.get("qualityScore") || ""),
         progressPercent: fd.get("progressPercent"),
       }),
     });
@@ -2668,6 +2811,12 @@ export function DepartmentKpiWorkspace({
               unit: String(fd.get("unit") || ""),
             }
           : {}),
+        workCategory: String(fd.get("workCategory") || ""),
+        difficultyLevel: String(fd.get("difficultyLevel") || ""),
+        dueDate: String(fd.get("dueDate") || ""),
+        completedDate: String(fd.get("completedDate") || ""),
+        delayCause: String(fd.get("delayCause") || ""),
+        qualityScore: String(fd.get("qualityScore") || ""),
       }),
     });
     const data = await res.json().catch(() => ({}));
@@ -3219,6 +3368,24 @@ export function DepartmentKpiWorkspace({
                       <dd className="font-medium">{viewingProject.unit}</dd>
                     </div>
                   ) : null}
+                  <div>
+                    <dt className="text-xs text-ink-muted">Kategori</dt>
+                    <dd className="font-medium">
+                      {viewingProject.workCategory || "Proyek"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-ink-muted">Tingkat kesulitan</dt>
+                    <dd className="font-medium">
+                      {difficultyLabel(
+                        resolvedDifficultyLevel({
+                          kind: "project",
+                          workCategory: viewingProject.workCategory,
+                          difficultyLevel: viewingProject.difficultyLevel,
+                        }),
+                      )}
+                    </dd>
+                  </div>
                 </dl>
                 {viewingProject.description ? (
                   <div>
@@ -3313,6 +3480,17 @@ export function DepartmentKpiWorkspace({
                     unit={editingProject?.unit}
                   />
                 ) : null}
+                <JobAssessmentFields
+                  workCategory={editingProject?.workCategory}
+                  difficultyLevel={editingProject?.difficultyLevel}
+                  dueDate={editingProject?.endDate ?? ""}
+                  completedDate={editingProject?.completedDate}
+                  delayCause={editingProject?.delayCause}
+                  qualityScore={editingProject?.qualityScore}
+                  status={editingProject?.status ?? "planned"}
+                  showDueDate={false}
+                  forceProject
+                />
                 <input
                   name="title"
                   required
@@ -3371,6 +3549,7 @@ export function DepartmentKpiWorkspace({
                   <input
                     name="endDate"
                     type="date"
+                    required
                     defaultValue={editingProject?.endDate ?? ""}
                     className="rounded-xl border border-line bg-bg-elevated px-3 py-2"
                   />
@@ -3875,6 +4054,15 @@ export function DepartmentKpiWorkspace({
                   unit={editingActivity?.unit}
                 />
               ) : null}
+              <JobAssessmentFields
+                workCategory={editingActivity?.workCategory}
+                difficultyLevel={editingActivity?.difficultyLevel}
+                dueDate={editingActivity?.dueDate}
+                completedDate={editingActivity?.completedDate}
+                delayCause={editingActivity?.delayCause}
+                qualityScore={editingActivity?.qualityScore}
+                status={editingActivity?.status ?? "planned"}
+              />
               {currentDept?.code === "IT" ? (
                 <div className="flex gap-1 rounded-xl bg-bg-elevated p-1">
                   {(
@@ -4642,6 +4830,17 @@ export function DepartmentKpiWorkspace({
                     ))}
                   </select>
                 </label>
+              </div>
+
+              <div className="mt-3">
+                <WorkKpiScorePanel
+                  jobs={workKpiJobs}
+                  scopeLabel={
+                    scoreStaffId === "all"
+                      ? "Seluruh departemen."
+                      : `${kpiDeptStaff.find((member) => member.id === scoreStaffId)?.name || "Karyawan"}.`
+                  }
+                />
               </div>
 
               <div className="mt-3 grid gap-3 lg:grid-cols-2">

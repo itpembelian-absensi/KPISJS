@@ -21,6 +21,13 @@ import {
 import { syncActivityScoreActuals } from "@/lib/kpi-indicator-actuals-ops";
 import { listKpiScoreIndicators } from "@/lib/kpi-score-ops";
 import { activityReportDate, parseActivityExportDate } from "@/lib/activity-report";
+import {
+  PROJECT_DIFFICULTY_LEVEL,
+  PROJECT_WORK_CATEGORY,
+  assessmentFromPriority,
+  difficultyLocked,
+  validateWorkAssessment,
+} from "@/lib/work-kpi";
 import type { KpiActivityFrequency, KpiActivityStatus } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -255,6 +262,65 @@ export async function POST(req: NextRequest) {
         }
       }
     }
+    const status = (body.status || "in_progress") as KpiActivityStatus;
+    const daily = body.detail ?? undefined;
+    const importedDefaults = daily
+      ? assessmentFromPriority({
+          priority: body.priority != null ? String(body.priority) : previous?.priority,
+          dueDate:
+            body.dueDate != null
+              ? String(body.dueDate)
+              : previous?.dueDate || String(body.activityDate || ""),
+          completedDate:
+            body.completedDate != null
+              ? String(body.completedDate)
+              : previous?.completedDate || String(body.activityDate || ""),
+          status,
+        })
+      : null;
+    const workCategory =
+      body.workCategory != null
+        ? String(body.workCategory)
+        : previous?.workCategory || importedDefaults?.workCategory || "";
+    const difficultyLevel =
+      workCategory === PROJECT_WORK_CATEGORY
+        ? PROJECT_DIFFICULTY_LEVEL
+        : previous && difficultyLocked(previous.status, previous.difficultyLevel)
+          ? previous.difficultyLevel
+          : body.difficultyLevel != null
+            ? String(body.difficultyLevel)
+            : previous?.difficultyLevel || importedDefaults?.difficultyLevel || "";
+    const dueDate =
+      body.dueDate != null
+        ? String(body.dueDate)
+        : previous?.dueDate || importedDefaults?.dueDate || "";
+    const completedDate =
+      body.completedDate != null
+        ? String(body.completedDate)
+        : previous?.completedDate || importedDefaults?.completedDate || "";
+    const delayCause =
+      body.delayCause != null
+        ? String(body.delayCause)
+        : previous?.delayCause || "";
+    const qualityScore =
+      body.qualityScore === undefined
+        ? previous?.qualityScore
+        : body.qualityScore == null || body.qualityScore === ""
+          ? null
+          : Number(body.qualityScore);
+    if (!daily) {
+      const assessmentError = validateWorkAssessment({
+        workCategory,
+        difficultyLevel,
+        dueDate,
+        completedDate,
+        delayCause,
+        status,
+      });
+      if (assessmentError) {
+        return NextResponse.json({ error: assessmentError }, { status: 400 });
+      }
+    }
     const result = upsertKpiActivity({
       id: body.id,
       title: String(body.title),
@@ -263,7 +329,7 @@ export async function POST(req: NextRequest) {
       kpiFunctionId,
       scoreIndicatorId: scoreIndicatorId || null,
       description,
-      status: (body.status || "in_progress") as KpiActivityStatus,
+      status,
       frequency: (body.frequency || "daily") as KpiActivityFrequency,
       assigneeStaffId,
       collaboratorStaffIds: collaboratorResult.ids,
@@ -272,7 +338,13 @@ export async function POST(req: NextRequest) {
       endTime: body.endTime != null ? String(body.endTime) : previous?.endTime,
       priority: body.priority != null ? String(body.priority) : previous?.priority,
       unit: body.unit != null ? String(body.unit) : previous?.unit,
-      detail: body.detail ?? undefined,
+      workCategory,
+      difficultyLevel,
+      dueDate,
+      completedDate,
+      delayCause,
+      qualityScore,
+      detail: daily,
     });
     if ("error" in result) {
       return NextResponse.json({ error: result.error }, { status: 400 });

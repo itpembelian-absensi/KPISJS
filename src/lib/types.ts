@@ -251,6 +251,14 @@ export interface KpiProject {
   endTime: string;
   priority: string;
   unit: string;
+  /** Kategori pekerjaan untuk penilaian bobot. */
+  workCategory: string;
+  /** Tingkat kesulitan yang ditetapkan sebelum pekerjaan dimulai. */
+  difficultyLevel: string;
+  /** Tanggal selesai aktual. Target selesai memakai endDate. */
+  completedDate: string;
+  delayCause: string;
+  qualityScore: number | null;
   progressPercent: number;
   createdAt: string;
   updatedAt: string;
@@ -369,6 +377,16 @@ export interface KpiActivity {
   endTime: string;
   priority: string;
   unit: string;
+  /** Kategori pekerjaan untuk penilaian bobot. */
+  workCategory: string;
+  /** Tingkat kesulitan yang ditetapkan sebelum pekerjaan dimulai. */
+  difficultyLevel: string;
+  /** Target selesai YYYY-MM-DD. */
+  dueDate: string;
+  /** Tanggal selesai aktual YYYY-MM-DD. */
+  completedDate: string;
+  delayCause: string;
+  qualityScore: number | null;
   /** URL publik foto kegiatan, mis. /uploads/activities/... */
   photoUrls: string[];
   /** File dokumen kegiatan (PDF, Word, Excel, dll.) */

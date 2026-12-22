@@ -4,6 +4,7 @@ import {
   parseJobListWorkbook,
 } from "./job-list";
 import { listKpiProjects, upsertKpiProject } from "./kpi-ops";
+import { assessmentFromPriority } from "./work-kpi";
 import { usesJobListTiming } from "./staff-timing";
 import { getDepartment, listStaff } from "./store";
 import type { KpiProject } from "./types";
@@ -102,6 +103,15 @@ export function importProjectsFromJobList(
       endTime: row.endTime,
       priority: row.priority,
       unit: row.unit,
+      workCategory: "Proyek",
+      difficultyLevel: "sangat_sulit",
+      completedDate: assessmentFromPriority({
+        dueDate: date,
+        completedDate: date,
+        status: mapJobListProjectStatus(row.statusRaw),
+      }).completedDate,
+      delayCause: "",
+      qualityScore: null,
       progressPercent: mapJobListProjectStatus(row.statusRaw) === "done" ? 100 : 0,
     });
   }

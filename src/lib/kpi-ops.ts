@@ -5,6 +5,16 @@ import { rollupMaju, type MajuWeightedScore } from "./kpi-maju";
 import { listMajuGroups } from "./kpi-maju-ops";
 import { parseDailyReport } from "./daily-report";
 import { normalizePriority, parseClockTime } from "./staff-timing";
+import {
+  PROJECT_DIFFICULTY_LEVEL,
+  PROJECT_WORK_CATEGORY,
+  difficultyLocked,
+  normalizeDelayCause,
+  normalizeDifficultyLevel,
+  normalizeIsoDate,
+  normalizeQualityScore,
+  normalizeWorkCategory,
+} from "./work-kpi";
 import { listDepartments, listKpiFunctions, listStaff } from "./store";
 import type {
   KpiActivity,
@@ -37,6 +47,33 @@ function timingPriority(value: string | null | undefined, fallback = ""): string
   return normalizePriority(String(value));
 }
 
+function lockedDifficulty(
+  incoming: string | null | undefined,
+  existingLevel: string,
+  existingStatus: string,
+  workCategory?: string | null,
+): string {
+  if (normalizeWorkCategory(workCategory) === PROJECT_WORK_CATEGORY) {
+    return PROJECT_DIFFICULTY_LEVEL;
+  }
+  const current = normalizeDifficultyLevel(existingLevel);
+  if (difficultyLocked(existingStatus, current)) return current;
+  if (incoming == null) return current;
+  return normalizeDifficultyLevel(incoming);
+}
+
+function completedDateFor(
+  status: string,
+  incoming: string | null | undefined,
+  fallback: string,
+): string {
+  if (status !== "done") {
+    return incoming == null ? fallback : normalizeIsoDate(incoming);
+  }
+  const chosen = incoming == null ? fallback : normalizeIsoDate(incoming);
+  return chosen || new Date().toISOString().slice(0, 10);
+}
+
 function normalizeFrequency(
   value: string | null | undefined,
 ): KpiActivityFrequency {
@@ -62,6 +99,11 @@ type ProjectRow = {
   end_time?: string | null;
   priority?: string | null;
   unit?: string | null;
+  work_category?: string | null;
+  difficulty_level?: string | null;
+  completed_date?: string | null;
+  delay_cause?: string | null;
+  quality_score?: number | null;
   progress_percent: number;
   created_at: string;
   updated_at: string;
@@ -84,6 +126,12 @@ type ActivityRow = {
   end_time?: string | null;
   priority?: string | null;
   unit?: string | null;
+  work_category?: string | null;
+  difficulty_level?: string | null;
+  due_date?: string | null;
+  completed_date?: string | null;
+  delay_cause?: string | null;
+  quality_score?: number | null;
   photo_urls_json?: string | null;
   document_urls_json?: string | null;
   detail_json?: string | null;
@@ -124,6 +172,12 @@ function mapProject(row: ProjectRow): KpiProject {
     endTime: row.end_time ?? "",
     priority: row.priority ?? "",
     unit: row.unit ?? "",
+    workCategory: row.work_category ?? "",
+    difficultyLevel: row.difficulty_level ?? "",
+    completedDate: row.completed_date ?? "",
+    delayCause: row.delay_cause ?? "",
+    qualityScore:
+      row.quality_score == null ? null : Number(row.quality_score),
     progressPercent: Number(row.progress_percent),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -248,6 +302,13 @@ function mapActivity(row: ActivityRow): KpiActivity {
     endTime: row.end_time ?? "",
     priority: row.priority ?? "",
     unit: row.unit ?? "",
+    workCategory: row.work_category ?? "",
+    difficultyLevel: row.difficulty_level ?? "",
+    dueDate: row.due_date ?? "",
+    completedDate: row.completed_date ?? "",
+    delayCause: row.delay_cause ?? "",
+    qualityScore:
+      row.quality_score == null ? null : Number(row.quality_score),
     photoUrls: parsePhotoUrls(row.photo_urls_json),
     documents: parseDocuments(row.document_urls_json),
     detail: parseDailyReport(row.detail_json),
@@ -351,6 +412,8 @@ export function upsertKpiProject(
           status = ?, owner_staff_id = ?, collaborator_staff_ids_json = ?,
           start_date = ?, end_date = ?, start_time = ?, end_time = ?,
           priority = ?, unit = ?,
+          work_category = ?, difficulty_level = ?, completed_date = ?,
+          delay_cause = ?, quality_score = ?,
           progress_percent = ?, updated_at = ?
          WHERE id = ?`,
       )
@@ -368,6 +431,19 @@ export function upsertKpiProject(
         timingClock(input.endTime, existing.end_time ?? ""),
         timingPriority(input.priority, existing.priority ?? ""),
         timingText(input.unit, existing.unit ?? ""),
+        PROJECT_WORK_CATEGORY,
+        PROJECT_DIFFICULTY_LEVEL,
+        completedDateFor(
+          input.status ?? existing.status,
+          input.completedDate,
+          existing.completed_date ?? "",
+        ),
+        input.delayCause == null
+          ? (existing.delay_cause ?? "")
+          : normalizeDelayCause(input.delayCause),
+        input.qualityScore === undefined
+          ? (existing.quality_score ?? null)
+          : normalizeQualityScore(input.qualityScore),
         Number(input.progressPercent ?? existing.progress_percent),
         now,
         input.id,
@@ -398,6 +474,15 @@ export function upsertKpiProject(
     endTime: timingClock(input.endTime),
     priority: timingPriority(input.priority),
     unit: timingText(input.unit),
+    workCategory: PROJECT_WORK_CATEGORY,
+    difficultyLevel: PROJECT_DIFFICULTY_LEVEL,
+    completedDate: completedDateFor(
+      input.status ?? "planned",
+      input.completedDate,
+      "",
+    ),
+    delayCause: normalizeDelayCause(input.delayCause),
+    qualityScore: normalizeQualityScore(input.qualityScore),
     progressPercent: Number(input.progressPercent ?? 0),
     createdAt: now,
     updatedAt: now,
@@ -409,8 +494,9 @@ export function upsertKpiProject(
         id, code, department_id, kpi_function_id, title, description, status,
         owner_staff_id, collaborator_staff_ids_json, start_date, end_date,
         start_time, end_time, priority, unit,
+        work_category, difficulty_level, completed_date, delay_cause, quality_score,
         progress_percent, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       project.id,
@@ -428,6 +514,11 @@ export function upsertKpiProject(
       project.endTime,
       project.priority,
       project.unit,
+      project.workCategory,
+      project.difficultyLevel,
+      project.completedDate,
+      project.delayCause,
+      project.qualityScore,
       project.progressPercent,
       project.createdAt,
       project.updatedAt,
@@ -503,7 +594,10 @@ export function upsertKpiActivity(
           description = ?, status = ?, frequency = ?, assignee_staff_id = ?,
           collaborator_staff_ids_json = ?,
           activity_date = ?, start_time = ?, end_time = ?,
-          priority = ?, unit = ?, detail_json = ?, updated_at = ?
+          priority = ?, unit = ?,
+          work_category = ?, difficulty_level = ?, due_date = ?,
+          completed_date = ?, delay_cause = ?, quality_score = ?,
+          detail_json = ?, updated_at = ?
          WHERE id = ?`,
       )
       .run(
@@ -522,6 +616,31 @@ export function upsertKpiActivity(
         timingClock(input.endTime, existing.end_time ?? ""),
         timingPriority(input.priority, existing.priority ?? ""),
         timingText(input.unit, existing.unit ?? ""),
+        input.workCategory == null
+          ? (existing.work_category ?? "")
+          : normalizeWorkCategory(input.workCategory),
+        lockedDifficulty(
+          input.difficultyLevel,
+          existing.difficulty_level ?? "",
+          existing.status,
+          input.workCategory == null
+            ? existing.work_category
+            : input.workCategory,
+        ),
+        input.dueDate == null
+          ? (existing.due_date ?? "")
+          : normalizeIsoDate(input.dueDate),
+        completedDateFor(
+          input.status ?? existing.status,
+          input.completedDate,
+          existing.completed_date ?? "",
+        ),
+        input.delayCause == null
+          ? (existing.delay_cause ?? "")
+          : normalizeDelayCause(input.delayCause),
+        input.qualityScore === undefined
+          ? (existing.quality_score ?? null)
+          : normalizeQualityScore(input.qualityScore),
         input.detail === undefined
           ? (existing.detail_json ?? null)
           : input.detail == null
@@ -554,6 +673,19 @@ export function upsertKpiActivity(
     endTime: timingClock(input.endTime),
     priority: timingPriority(input.priority),
     unit: timingText(input.unit),
+    workCategory: normalizeWorkCategory(input.workCategory),
+    difficultyLevel:
+      normalizeWorkCategory(input.workCategory) === PROJECT_WORK_CATEGORY
+        ? PROJECT_DIFFICULTY_LEVEL
+        : normalizeDifficultyLevel(input.difficultyLevel),
+    dueDate: normalizeIsoDate(input.dueDate),
+    completedDate: completedDateFor(
+      input.status ?? "in_progress",
+      input.completedDate,
+      "",
+    ),
+    delayCause: normalizeDelayCause(input.delayCause),
+    qualityScore: normalizeQualityScore(input.qualityScore),
     photoUrls: [],
     documents: [],
     detail: input.detail ?? null,
@@ -567,9 +699,11 @@ export function upsertKpiActivity(
         id, department_id, project_id, kpi_function_id, score_indicator_id,
         title, description,
         status, frequency, assignee_staff_id, collaborator_staff_ids_json,
-        activity_date, start_time, end_time, priority, unit, photo_urls_json,
+        activity_date, start_time, end_time, priority, unit,
+        work_category, difficulty_level, due_date, completed_date, delay_cause,
+        quality_score, photo_urls_json,
         document_urls_json, detail_json, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       activity.id,
@@ -588,6 +722,12 @@ export function upsertKpiActivity(
       activity.endTime,
       activity.priority,
       activity.unit,
+      activity.workCategory,
+      activity.difficultyLevel,
+      activity.dueDate,
+      activity.completedDate,
+      activity.delayCause,
+      activity.qualityScore,
       "[]",
       "[]",
       activity.detail == null ? null : JSON.stringify(activity.detail),

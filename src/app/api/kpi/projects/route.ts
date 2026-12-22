@@ -15,6 +15,11 @@ import {
   resolveAssignedStaffId,
   upsertKpiProject,
 } from "@/lib/kpi-ops";
+import {
+  PROJECT_DIFFICULTY_LEVEL,
+  PROJECT_WORK_CATEGORY,
+  validateWorkAssessment,
+} from "@/lib/work-kpi";
 import type { KpiProjectStatus, SessionUser } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -140,13 +145,43 @@ export async function POST(req: NextRequest) {
         { status: 400 },
       );
     }
+    const status = (body.status || "planned") as KpiProjectStatus;
+    const workCategory = PROJECT_WORK_CATEGORY;
+    const difficultyLevel = PROJECT_DIFFICULTY_LEVEL;
+    const dueDate =
+      body.endDate != null ? String(body.endDate) : previous?.endDate || "";
+    const completedDate =
+      body.completedDate != null
+        ? String(body.completedDate)
+        : previous?.completedDate || "";
+    const delayCause =
+      body.delayCause != null
+        ? String(body.delayCause)
+        : previous?.delayCause || "";
+    const qualityScore =
+      body.qualityScore === undefined
+        ? previous?.qualityScore
+        : body.qualityScore == null || body.qualityScore === ""
+          ? null
+          : Number(body.qualityScore);
+    const assessmentError = validateWorkAssessment({
+      workCategory,
+      difficultyLevel,
+      dueDate,
+      completedDate,
+      delayCause,
+      status,
+    });
+    if (assessmentError) {
+      return NextResponse.json({ error: assessmentError }, { status: 400 });
+    }
     const result = upsertKpiProject({
       id: body.id,
       title: String(body.title),
       departmentId,
       kpiFunctionId: body.kpiFunctionId || null,
       description: String(body.description || ""),
-      status: (body.status || "planned") as KpiProjectStatus,
+      status,
       ownerStaffId,
       collaboratorStaffIds: collaboratorResult.ids,
       startDate: body.startDate || null,
@@ -155,6 +190,11 @@ export async function POST(req: NextRequest) {
       endTime: body.endTime != null ? String(body.endTime) : previous?.endTime,
       priority: body.priority != null ? String(body.priority) : previous?.priority,
       unit: body.unit != null ? String(body.unit) : previous?.unit,
+      workCategory,
+      difficultyLevel,
+      completedDate,
+      delayCause,
+      qualityScore,
       progressPercent: Number(body.progressPercent ?? 0),
     });
     if ("error" in result) {

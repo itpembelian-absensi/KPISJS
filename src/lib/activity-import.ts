@@ -19,6 +19,7 @@ import {
   parseJobListWorkbook,
 } from "./job-list";
 import { usesJobListTiming } from "./staff-timing";
+import { assessmentFromPriority } from "./work-kpi";
 import { getDepartment, listKpiFunctions, listStaff } from "./store";
 import {
   activityCompanyName,
@@ -1203,6 +1204,12 @@ function saveActivityDrafts(
       endTime: draft.endTime ?? "",
       priority: draft.priority ?? "",
       unit: draft.unit ?? "",
+      ...assessmentFromPriority({
+        priority: draft.priority,
+        dueDate: draft.activityDate,
+        completedDate: draft.activityDate,
+        status: draft.status,
+      }),
       assigneeStaffId: assignee?.id ?? null,
       kpiFunctionId: kpiFunction?.id ?? null,
       projectId: project?.id ?? null,

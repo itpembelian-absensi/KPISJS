@@ -749,6 +749,12 @@ function createSchema(db: Database.Database) {
     ["end_time", "TEXT NOT NULL DEFAULT ''"],
     ["priority", "TEXT NOT NULL DEFAULT ''"],
     ["unit", "TEXT NOT NULL DEFAULT ''"],
+    ["work_category", "TEXT NOT NULL DEFAULT ''"],
+    ["difficulty_level", "TEXT NOT NULL DEFAULT ''"],
+    ["due_date", "TEXT NOT NULL DEFAULT ''"],
+    ["completed_date", "TEXT NOT NULL DEFAULT ''"],
+    ["delay_cause", "TEXT NOT NULL DEFAULT ''"],
+    ["quality_score", "REAL"],
   ];
   for (const [column, definition] of actTiming) {
     if (!actNames.has(column)) {
@@ -770,6 +776,11 @@ function createSchema(db: Database.Database) {
     ["end_time", "TEXT NOT NULL DEFAULT ''"],
     ["priority", "TEXT NOT NULL DEFAULT ''"],
     ["unit", "TEXT NOT NULL DEFAULT ''"],
+    ["work_category", "TEXT NOT NULL DEFAULT ''"],
+    ["difficulty_level", "TEXT NOT NULL DEFAULT ''"],
+    ["completed_date", "TEXT NOT NULL DEFAULT ''"],
+    ["delay_cause", "TEXT NOT NULL DEFAULT ''"],
+    ["quality_score", "REAL"],
   ];
   for (const [column, definition] of projectTiming) {
     if (!projectNames.has(column)) {

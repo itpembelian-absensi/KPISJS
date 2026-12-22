@@ -26,6 +26,7 @@ import {
   listKpiAssessments,
   listKpiProjects,
 } from "@/lib/kpi-ops";
+import { listMeetingNotes } from "@/lib/meeting-ops";
 import { listKpiWaReports } from "@/lib/wa-report-ops";
 import { listKpiIndicatorActuals, syncAutoScoreActualsIfStale } from "@/lib/kpi-indicator-actuals-ops";
 import {
@@ -129,6 +130,22 @@ export default async function DepartmentKpiPage() {
                     ),
                 )
               : listKpiActivities()
+          }
+          meetings={
+            staffLimited
+              ? listMeetingNotes().filter((meeting) => {
+                  const inDept =
+                    meeting.departmentIds.includes("*") ||
+                    meeting.departmentIds.includes(deptId) ||
+                    meeting.departmentId === deptId;
+                  const ownsItem = [...meeting.items, ...meeting.linkedItems].some(
+                    (item) =>
+                      Boolean(user.staffId) &&
+                      item.ownerStaffIds.includes(user.staffId as string),
+                  );
+                  return inDept || ownsItem;
+                })
+              : listMeetingNotes()
           }
           initialWaReports={
             listKpiWaReports(staffLimited ? deptId : undefined, undefined, user)
