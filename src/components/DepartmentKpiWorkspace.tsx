@@ -619,6 +619,7 @@ export function DepartmentKpiWorkspace({
   const [printedAt, setPrintedAt] = useState("");
   const [reportDateFrom, setReportDateFrom] = useState(() => monthStartIsoDate());
   const [reportDateTo, setReportDateTo] = useState(() => localIsoDate());
+  const [reportStaffId, setReportStaffId] = useState("");
   const [deleteDay, setDeleteDay] = useState(() => localIsoDate());
   const [activityProgress, setActivityProgress] = useState<ProgressFilter>(() =>
     parseProgressFilter(searchParams.get("progress")),
@@ -762,7 +763,11 @@ export function DepartmentKpiWorkspace({
 
   useEffect(() => {
     setActivityListPage(1);
-  }, [deptId, reportDateFrom, reportDateTo, activityProgress]);
+  }, [deptId, reportDateFrom, reportDateTo, activityProgress, reportStaffId]);
+
+  useEffect(() => {
+    setReportStaffId("");
+  }, [deptId]);
 
   useEffect(() => {
     setAssessDeptId(deptId);
@@ -804,6 +809,13 @@ export function DepartmentKpiWorkspace({
     const date = activityReportDate(a);
     if (reportDateFrom && date < reportDateFrom) return false;
     if (reportDateTo && date > reportDateTo) return false;
+    if (
+      reportStaffId &&
+      a.assigneeStaffId !== reportStaffId &&
+      !(a.collaboratorStaffIds ?? []).includes(reportStaffId)
+    ) {
+      return false;
+    }
     return true;
   });
   const filteredActivities = datedActivities.filter((a) => {
@@ -3607,6 +3619,11 @@ export function DepartmentKpiWorkspace({
               onDateToChange={setReportDateTo}
               progress={activityProgress}
               onAdd={() => openActivityForm()}
+              staffId={canPickEmployeeName ? reportStaffId : ""}
+              staffOptions={canPickEmployeeName ? kpiDeptStaff : []}
+              onStaffIdChange={
+                canPickEmployeeName ? setReportStaffId : undefined
+              }
             />
               </>
             )}

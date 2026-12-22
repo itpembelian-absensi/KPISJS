@@ -10,6 +10,9 @@ export function ActivityExportBar({
   onDateToChange,
   progress,
   onAdd,
+  staffId = "",
+  staffOptions = [],
+  onStaffIdChange,
 }: {
   departmentId: string;
   dateFrom: string;
@@ -18,6 +21,9 @@ export function ActivityExportBar({
   onDateToChange: (value: string) => void;
   progress: ActivityExportProgress;
   onAdd: () => void;
+  staffId?: string;
+  staffOptions?: Array<{ id: string; name: string }>;
+  onStaffIdChange?: (value: string) => void;
 }) {
   const rangeReady = Boolean(dateFrom && dateTo && dateFrom <= dateTo);
   const exportHref = (format: "xlsx" | "pdf") => {
@@ -28,6 +34,7 @@ export function ActivityExportBar({
       to: dateTo,
       progress,
     });
+    if (staffId) q.set("staffId", staffId);
     return `/api/kpi/activities/export?${q.toString()}`;
   };
 
@@ -52,6 +59,23 @@ export function ActivityExportBar({
             onChange={(e) => onDateToChange(e.target.value)}
           />
         </label>
+        {onStaffIdChange ? (
+          <label className="text-sm">
+            <span className="text-xs text-ink-muted">Nama karyawan</span>
+            <select
+              className="mt-1 w-full rounded-xl border border-line bg-bg-elevated px-3 py-2 text-sm sm:w-56"
+              value={staffId}
+              onChange={(e) => onStaffIdChange(e.target.value)}
+            >
+              <option value="">Semua karyawan</option>
+              {staffOptions.map((member) => (
+                <option key={member.id} value={member.id}>
+                  {member.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <button

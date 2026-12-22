@@ -107,6 +107,21 @@ export async function GET(req: NextRequest) {
         (activity.collaboratorStaffIds ?? []).includes(user.staffId as string),
     );
   }
+  const staffId = req.nextUrl.searchParams.get("staffId") || "";
+  if (staffId && !isStaffDeptKpiLimited(user.role)) {
+    const selected = staff.find((member) => member.id === staffId);
+    if (!selected || selected.departmentId !== departmentId) {
+      return NextResponse.json(
+        { error: "Karyawan tidak ditemukan di departemen ini" },
+        { status: 400 },
+      );
+    }
+    scopedActivities = scopedActivities.filter(
+      (activity) =>
+        activity.assigneeStaffId === staffId ||
+        (activity.collaboratorStaffIds ?? []).includes(staffId),
+    );
+  }
   const activities = filterActivitiesForExport(
     scopedActivities,
     progress,
