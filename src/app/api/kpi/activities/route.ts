@@ -268,6 +268,10 @@ export async function POST(req: NextRequest) {
       assigneeStaffId,
       collaboratorStaffIds: collaboratorResult.ids,
       activityDate: body.activityDate || null,
+      startTime: body.startTime != null ? String(body.startTime) : previous?.startTime,
+      endTime: body.endTime != null ? String(body.endTime) : previous?.endTime,
+      priority: body.priority != null ? String(body.priority) : previous?.priority,
+      unit: body.unit != null ? String(body.unit) : previous?.unit,
       detail: body.detail ?? undefined,
     });
     if ("error" in result) {

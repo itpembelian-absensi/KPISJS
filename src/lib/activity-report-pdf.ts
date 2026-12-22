@@ -58,22 +58,53 @@ type TableColumn = {
   value: (row: WorkReportRow, index: number) => string;
 };
 
-const TABLE_COLUMNS: TableColumn[] = [
-  { label: "No", width: 22, value: (_row, index) => String(index + 1) },
-  { label: "Kegiatan", width: 108, value: (row) => row.title },
-  { label: "Entity", width: 48, value: (row) => row.companyLabel },
-  {
+function reportColumns(includeTime: boolean): TableColumn[] {
+  const no: TableColumn = {
+    label: "No",
+    width: 22,
+    value: (_row, index) => String(index + 1),
+  };
+  const title: TableColumn = {
+    label: "Kegiatan",
+    width: includeTime ? 100 : 108,
+    value: (row) => row.title,
+  };
+  const entity: TableColumn = {
+    label: "Entity",
+    width: includeTime ? 44 : 48,
+    value: (row) => row.companyLabel,
+  };
+  const remark: TableColumn = {
     label: "Remark / Deskripsi",
-    width: 128,
+    width: includeTime ? 100 : 128,
     value: (row) => row.remarkLabel,
-  },
-  { label: "Status", width: 54, value: (row) => row.statusLabel },
-  { label: "Tanggal", width: 58, value: (row) => row.dateLabel },
-  { label: "PIC", width: 97, value: (row) => row.picLabel },
-];
+  };
+  const status: TableColumn = {
+    label: "Status",
+    width: includeTime ? 48 : 54,
+    value: (row) => row.statusLabel,
+  };
+  const date: TableColumn = {
+    label: "Tanggal",
+    width: 54,
+    value: (row) => row.dateLabel,
+  };
+  const time: TableColumn = {
+    label: "From – To",
+    width: 62,
+    value: (row) => row.timeLabel,
+  };
+  const pic: TableColumn = {
+    label: "PIC",
+    width: includeTime ? 85 : 97,
+    value: (row) => row.picLabel,
+  };
+  if (!includeTime) return [no, title, entity, remark, status, date, pic];
+  return [no, date, time, title, entity, remark, status, pic];
+}
 
-function tableWidth() {
-  return TABLE_COLUMNS.reduce((sum, col) => sum + col.width, 0);
+function tableWidth(columns: TableColumn[]) {
+  return columns.reduce((sum, col) => sum + col.width, 0);
 }
 
 function cellTextHeight(
@@ -89,16 +120,16 @@ function cellTextHeight(
   });
 }
 
-function drawTableHeader(doc: PDFKit.PDFDocument) {
+function drawTableHeader(doc: PDFKit.PDFDocument, columns: TableColumn[]) {
   const left = doc.page.margins.left;
   const top = doc.y;
   const height = 18;
   let x = left;
   doc.save();
-  doc.rect(left, top, tableWidth(), height).fill("#f1f5f9");
+  doc.rect(left, top, tableWidth(columns), height).fill("#f1f5f9");
   doc.restore();
   doc.font("Helvetica-Bold").fontSize(8).fillColor("#334155");
-  for (const col of TABLE_COLUMNS) {
+  for (const col of columns) {
     doc.rect(x, top, col.width, height).strokeColor("#cbd5e1").stroke();
     doc.text(col.label, x + 4, top + 5, {
       width: col.width - 8,
@@ -115,24 +146,25 @@ function drawTableRow(
   doc: PDFKit.PDFDocument,
   row: WorkReportRow,
   index: number,
+  columns: TableColumn[],
 ) {
   const left = doc.page.margins.left;
-  const values = TABLE_COLUMNS.map((col) => col.value(row, index) || "—");
+  const values = columns.map((col) => col.value(row, index) || "—");
   const contentHeight = Math.max(
-    ...TABLE_COLUMNS.map((col, i) =>
+    ...columns.map((col, i) =>
       cellTextHeight(doc, values[i], col.width, 8),
     ),
   );
   const height = Math.max(18, contentHeight + 8);
   if (doc.y + height > doc.page.height - doc.page.margins.bottom) {
     doc.addPage();
-    drawTableHeader(doc);
+    drawTableHeader(doc, columns);
   }
   const top = doc.y;
   let x = left;
   doc.font("Helvetica").fontSize(8).fillColor("#0f172a");
-  for (let i = 0; i < TABLE_COLUMNS.length; i += 1) {
-    const col = TABLE_COLUMNS[i];
+  for (let i = 0; i < columns.length; i += 1) {
+    const col = columns[i];
     doc.rect(x, top, col.width, height).strokeColor("#cbd5e1").stroke();
     doc.fillColor(col.label === "Remark / Deskripsi" ? "#475569" : "#0f172a");
     doc.text(values[i], x + 4, top + 4, {
@@ -181,6 +213,11 @@ export async function buildActivityReportPdf(input: {
   doc.text(`Dicetak: ${input.generatedAt}`);
   doc.moveDown(0.8);
 
+  const includeTime = input.groups.some((group) =>
+    group.rows.some((row) => row.timeLabel && row.timeLabel !== "—"),
+  );
+  const columns = reportColumns(includeTime);
+
   for (const group of input.groups) {
     ensureSpace(doc, 64);
     doc
@@ -196,16 +233,16 @@ export async function buildActivityReportPdf(input: {
       continue;
     }
 
-    drawTableHeader(doc);
+    drawTableHeader(doc, columns);
     group.rows.forEach((row, index) => {
-      drawTableRow(doc, row, index);
+      drawTableRow(doc, row, index, columns);
       if (row.photoUrls.length || row.documents.length) {
         doc
           .font("Helvetica")
           .fontSize(8)
           .fillColor("#0f766e")
           .text(`Lampiran: ${attachmentSummary(row)}`, {
-            width: tableWidth(),
+            width: tableWidth(columns),
           });
         drawRowPhotos(doc, row.photoUrls);
       }

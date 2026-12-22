@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { formatTimeRange } from "@/lib/staff-timing";
 import type {
   Department,
   KpiActivity,
@@ -103,6 +104,26 @@ export function ProjectDetailClient({
                 : "—"}
             </dd>
           </div>
+          {formatTimeRange(project.startTime, project.endTime) ? (
+            <div>
+              <dt className="text-xs text-ink-muted">Waktu</dt>
+              <dd className="mt-0.5 font-medium">
+                {formatTimeRange(project.startTime, project.endTime)}
+              </dd>
+            </div>
+          ) : null}
+          {project.priority ? (
+            <div>
+              <dt className="text-xs text-ink-muted">Prioritas</dt>
+              <dd className="mt-0.5 font-medium">{project.priority}</dd>
+            </div>
+          ) : null}
+          {project.unit ? (
+            <div>
+              <dt className="text-xs text-ink-muted">Unit</dt>
+              <dd className="mt-0.5 font-medium">{project.unit}</dd>
+            </div>
+          ) : null}
         </dl>
 
         {project.description ? (

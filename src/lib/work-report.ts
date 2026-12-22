@@ -1,4 +1,5 @@
 import { formatReportMonth } from "./report-period";
+import { formatTimeRange } from "./staff-timing";
 import type {
   Department,
   KpiActivity,
@@ -112,6 +113,7 @@ export type WorkReportRow = {
   status: string;
   pending: boolean;
   dateLabel: string;
+  timeLabel: string;
   picLabel: string;
   functionLabel: string;
   projectLabel: string;
@@ -199,6 +201,7 @@ export function buildActivityRows(
       dateLabel: date
         ? new Date(date).toLocaleDateString("id-ID")
         : "—",
+      timeLabel: formatTimeRange(a.startTime, a.endTime) || "—",
       picLabel: staffLabel(staff, a.assigneeStaffId),
       functionLabel: fn?.name ?? "—",
       projectLabel: project ? `${project.code} — ${project.title}` : "—",
@@ -234,6 +237,7 @@ export function buildProjectRows(
       dateLabel: date
         ? new Date(date).toLocaleDateString("id-ID")
         : "—",
+      timeLabel: formatTimeRange(p.startTime, p.endTime) || "—",
       picLabel: staffLabel(staff, p.ownerStaffId),
       functionLabel: fn?.name ?? "—",
       projectLabel: p.code,

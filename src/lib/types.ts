@@ -245,6 +245,12 @@ export interface KpiProject {
   collaboratorStaffIds: string[];
   startDate: string | null;
   endDate: string | null;
+  /** Jam mulai HH:MM, khusus job list berwaktu. */
+  startTime: string;
+  /** Jam selesai HH:MM, khusus job list berwaktu. */
+  endTime: string;
+  priority: string;
+  unit: string;
   progressPercent: number;
   createdAt: string;
   updatedAt: string;
@@ -357,6 +363,12 @@ export interface KpiActivity {
    */
   collaborationScore?: boolean;
   activityDate: string | null;
+  /** Jam mulai HH:MM, khusus job list berwaktu. */
+  startTime: string;
+  /** Jam selesai HH:MM, khusus job list berwaktu. */
+  endTime: string;
+  priority: string;
+  unit: string;
   /** URL publik foto kegiatan, mis. /uploads/activities/... */
   photoUrls: string[];
   /** File dokumen kegiatan (PDF, Word, Excel, dll.) */

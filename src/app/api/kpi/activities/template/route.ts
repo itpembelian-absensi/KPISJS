@@ -9,7 +9,9 @@ import {
   buildActivityImportTemplate,
   templateFilename,
 } from "@/lib/activity-import";
-import { getDepartment, getUserBySessionToken } from "@/lib/store";
+import { buildJobListTemplate } from "@/lib/job-list";
+import { usesJobListTiming } from "@/lib/staff-timing";
+import { getDepartment, getStaff, getUserBySessionToken } from "@/lib/store";
 
 export const runtime = "nodejs";
 
@@ -31,6 +33,24 @@ export async function GET(req: NextRequest) {
       { error: "Tidak punya akses ke departemen ini" },
       { status: 403 },
     );
+  }
+  const staffId = req.nextUrl.searchParams.get("staffId") || user.staffId || "";
+  const staff = staffId ? getStaff(staffId) : null;
+  if (usesJobListTiming(staff, staff ? null : user)) {
+    const buffer = buildJobListTemplate({
+      kind: "kegiatan",
+      departmentName: department.name,
+      personName: staff?.name || user.name,
+    });
+    return new NextResponse(new Uint8Array(buffer), {
+      status: 200,
+      headers: {
+        "Content-Type":
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "Content-Disposition": `attachment; filename="template-job-list-kegiatan.xlsx"`,
+        "Cache-Control": "no-store",
+      },
+    });
   }
   const kind = activityTemplateKind(department);
   const variant =

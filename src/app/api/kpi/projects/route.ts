@@ -151,6 +151,10 @@ export async function POST(req: NextRequest) {
       collaboratorStaffIds: collaboratorResult.ids,
       startDate: body.startDate || null,
       endDate: body.endDate || null,
+      startTime: body.startTime != null ? String(body.startTime) : previous?.startTime,
+      endTime: body.endTime != null ? String(body.endTime) : previous?.endTime,
+      priority: body.priority != null ? String(body.priority) : previous?.priority,
+      unit: body.unit != null ? String(body.unit) : previous?.unit,
       progressPercent: Number(body.progressPercent ?? 0),
     });
     if ("error" in result) {

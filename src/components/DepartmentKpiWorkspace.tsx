@@ -7,8 +7,10 @@ import { ActivityPhotoSlider } from "@/components/ActivityPhotoSlider";
 import { ActivityDocumentList } from "@/components/ActivityDocumentList";
 import { ActivityExportBar } from "@/components/ActivityExportBar";
 import { DailyReportForm } from "@/components/DailyReportForm";
+import { JobListTimingFields } from "@/components/JobListTimingFields";
 import { reportTitle, summarizeDailyReport } from "@/lib/daily-report";
 import { hasActivityField } from "@/lib/activity-fields";
+import { formatTimeRange, usesJobListTiming } from "@/lib/staff-timing";
 import { WaReportWorkspace } from "@/components/WaReportWorkspace";
 import {
   activityReportDate,
@@ -263,16 +265,44 @@ function companyOptions(entities: MasterEntity[], current: string) {
 }
 
 function printReportGroups(items: KpiActivity[]) {
-  const groups: Array<{ label: string; items: KpiActivity[] }> = [];
-  const daily = items.filter((item) => !isPendingReportTitle(item.title));
-  const pending = items.filter((item) => isPendingReportTitle(item.title));
-  if (daily.length > 0 || pending.length === 0) {
-    groups.push({ label: "Kegiatan", items: daily });
-  }
-  if (pending.length > 0) {
-    groups.push({ label: "Pekerjaan Pending", items: pending });
-  }
-  return groups;
+  const buckets: Array<{
+    label: string;
+    match: (status: KpiActivity["status"]) => boolean;
+  }> = [
+    {
+      label: "Berjalan",
+      match: (status) => status === "in_progress" || status === "planned",
+    },
+    { label: "Selesai", match: (status) => status === "done" },
+    { label: "Batal", match: (status) => status === "cancelled" },
+  ];
+  return buckets
+    .map((bucket) => ({
+      label: bucket.label,
+      items: items.filter((item) => bucket.match(item.status)),
+    }))
+    .filter((group) => group.items.length > 0);
+}
+
+function printProjectGroups(items: KpiProject[]) {
+  const buckets: Array<{
+    label: string;
+    match: (status: KpiProject["status"]) => boolean;
+  }> = [
+    {
+      label: "Berjalan",
+      match: (status) =>
+        status === "active" || status === "planned" || status === "on_hold",
+    },
+    { label: "Selesai", match: (status) => status === "done" },
+    { label: "Batal", match: (status) => status === "cancelled" },
+  ];
+  return buckets
+    .map((bucket) => ({
+      label: bucket.label,
+      items: items.filter((item) => bucket.match(item.status)),
+    }))
+    .filter((group) => group.items.length > 0);
 }
 
 function localIsoDate(date = new Date()) {
@@ -572,9 +602,13 @@ export function DepartmentKpiWorkspace({
   const router = useRouter();
   const searchParams = useSearchParams();
   const activityFormPushed = useRef(false);
-  const [deptId, setDeptId] = useState(
-    defaultDepartmentId || departments[0]?.id || "",
-  );
+  const [deptId, setDeptId] = useState(() => {
+    const fromUrl = searchParams.get("dept");
+    if (fromUrl && departments.some((department) => department.id === fromUrl)) {
+      return fromUrl;
+    }
+    return defaultDepartmentId || departments[0]?.id || "";
+  });
   const [tab, setTab] = useState<Tab>(() => {
     const fromUrl = parseTab(searchParams.get("tab"), staffLimited);
     if (fromUrl) return fromUrl;
@@ -592,6 +626,7 @@ export function DepartmentKpiWorkspace({
   const [projectProgress, setProjectProgress] = useState<ProgressFilter>(() =>
     parseProgressFilter(searchParams.get("projectProgress")),
   );
+  const [projectImportNote, setProjectImportNote] = useState<string | null>(null);
   const [projects, setProjects] = useState(initialProjects);
   const [activities, setActivities] = useState(initialActivities);
   const [waReports, setWaReports] = useState(initialWaReports);
@@ -685,7 +720,19 @@ export function DepartmentKpiWorkspace({
     if (fromUrl) setTab(fromUrl);
     setActivityProgress(parseProgressFilter(searchParams.get("progress")));
     setProjectProgress(parseProgressFilter(searchParams.get("projectProgress")));
-  }, [searchParams, staffLimited]);
+    const deptFromUrl = searchParams.get("dept");
+    if (
+      deptFromUrl &&
+      departments.some((department) => department.id === deptFromUrl)
+    ) {
+      setDeptId(deptFromUrl);
+    }
+  }, [searchParams, staffLimited, departments]);
+
+  function withDept(params: URLSearchParams) {
+    if (deptId) params.set("dept", deptId);
+    return params;
+  }
 
   const activityFormOpen =
     tab === "kegiatan" && searchParams.get("isi") === "1";
@@ -770,6 +817,20 @@ export function DepartmentKpiWorkspace({
     return true;
   });
   const printActivities = filteredActivities;
+  const printUsesTiming = printActivities.some((activity) => {
+    const owner = staff.find((member) => member.id === activity.assigneeStaffId);
+    return (
+      usesJobListTiming(owner) ||
+      Boolean(formatTimeRange(activity.startTime, activity.endTime))
+    );
+  });
+  const printProjectsUseTiming = filteredProjects.some((project) => {
+    const owner = staff.find((member) => member.id === project.ownerStaffId);
+    return (
+      usesJobListTiming(owner) ||
+      Boolean(formatTimeRange(project.startTime, project.endTime))
+    );
+  });
   const printEmployeeName = activityReportPersonLabel({
     activities: printActivities,
     staff,
@@ -816,7 +877,7 @@ export function DepartmentKpiWorkspace({
     setActivityFreq(activity?.frequency || "daily");
     clearPendingUploads();
     setError(null);
-    const next = new URLSearchParams(searchParams.toString());
+    const next = withDept(new URLSearchParams(searchParams.toString()));
     next.set("tab", "kegiatan");
     next.delete("freq");
     next.set("isi", "1");
@@ -838,7 +899,7 @@ export function DepartmentKpiWorkspace({
     setCollaboratorQuery("");
     setCollaboratorPage(1);
     clearPendingUploads();
-    const next = new URLSearchParams(searchParams.toString());
+    const next = withDept(new URLSearchParams(searchParams.toString()));
     next.set("tab", "kegiatan");
     next.delete("freq");
     next.delete("isi");
@@ -855,7 +916,7 @@ export function DepartmentKpiWorkspace({
 
   function goActivityProgress(filter: ProgressFilter) {
     setActivityProgress(filter);
-    const next = new URLSearchParams(searchParams.toString());
+    const next = withDept(new URLSearchParams(searchParams.toString()));
     next.set("tab", "kegiatan");
     next.delete("freq");
     next.delete("isi");
@@ -867,7 +928,7 @@ export function DepartmentKpiWorkspace({
 
   function goProjectProgress(filter: ProgressFilter) {
     setProjectProgress(filter);
-    const next = new URLSearchParams(searchParams.toString());
+    const next = withDept(new URLSearchParams(searchParams.toString()));
     next.set("tab", "project");
     if (filter === "all") next.delete("projectProgress");
     else next.set("projectProgress", filter);
@@ -2150,11 +2211,19 @@ export function DepartmentKpiWorkspace({
     }
     return options;
   })();
+  const deptJobListStaff =
+    staff.find(
+      (member) => member.departmentId === deptId && usesJobListTiming(member),
+    ) ?? null;
   const defaultEmployeePick =
     sessionUser?.staffId &&
     employeePickOptions.some((member) => member.id === sessionUser.staffId)
       ? sessionUser.staffId
-      : "";
+      : canPickEmployeeName &&
+          deptJobListStaff &&
+          employeePickOptions.some((member) => member.id === deptJobListStaff.id)
+        ? deptJobListStaff.id
+        : "";
 
   useEffect(() => {
     setActivityOwnerPick(
@@ -2165,6 +2234,36 @@ export function DepartmentKpiWorkspace({
   useEffect(() => {
     setProjectOwnerPick(editingProject?.ownerStaffId || defaultEmployeePick);
   }, [deptId, editingProject, defaultEmployeePick]);
+
+  const activityTimingStaffId = canPickEmployeeName
+    ? activityOwnerPick || defaultEmployeePick
+    : editingActivity?.assigneeStaffId || sessionUser?.staffId || "";
+  const projectTimingStaffId = canPickEmployeeName
+    ? projectOwnerPick || defaultEmployeePick
+    : editingProject?.ownerStaffId || sessionUser?.staffId || "";
+  const activityTimingStaff =
+    staff.find((member) => member.id === activityTimingStaffId) ?? null;
+  const projectTimingStaff =
+    staff.find((member) => member.id === projectTimingStaffId) ?? null;
+  const showActivityTiming = usesJobListTiming(
+    activityTimingStaff,
+    canPickEmployeeName ? null : sessionUser,
+  );
+  const showProjectTiming = usesJobListTiming(
+    projectTimingStaff,
+    canPickEmployeeName ? null : sessionUser,
+  );
+  const sessionUsesJobList = usesJobListTiming(
+    staff.find((member) => member.id === sessionUser?.staffId) ?? null,
+    sessionUser,
+  );
+  const showProjectJobListTools =
+    sessionUsesJobList || (!staffLimited && Boolean(deptJobListStaff));
+  const jobListStaffId =
+    (showProjectTiming ? projectTimingStaffId : "") ||
+    (sessionUsesJobList ? sessionUser?.staffId || "" : "") ||
+    deptJobListStaff?.id ||
+    "";
 
   /** Project terkunci jika sudah ada kegiatan berjalan/selesai */
   function isProjectLocked(projectId: string) {
@@ -2277,11 +2376,15 @@ export function DepartmentKpiWorkspace({
         description: fd.get("description"),
         status: fd.get("status"),
         ownerStaffId: canPickEmployeeName
-          ? projectOwnerPick || null
+          ? projectOwnerPick || defaultEmployeePick || null
           : editingProject?.ownerStaffId || sessionUser?.staffId || null,
         collaboratorStaffIds: projectCollaboratorStaffIds,
         startDate: fd.get("startDate") || null,
         endDate: fd.get("endDate") || null,
+        startTime: showProjectTiming ? fd.get("startTime") || "" : "",
+        endTime: showProjectTiming ? fd.get("endTime") || "" : "",
+        priority: showProjectTiming ? fd.get("priority") || "" : "",
+        unit: showProjectTiming ? fd.get("unit") || "" : "",
         progressPercent: fd.get("progressPercent"),
       }),
     });
@@ -2422,6 +2525,44 @@ export function DepartmentKpiWorkspace({
     router.refresh();
   }
 
+  async function importProjectFile(file: File) {
+    setSaving(true);
+    setError(null);
+    setProjectImportNote(null);
+    try {
+      const body = new FormData();
+      body.set("file", file);
+      body.set("departmentId", deptId);
+      const res = await fetch("/api/kpi/projects/import", {
+        method: "POST",
+        body,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.error || "Gagal unggah Excel");
+        return;
+      }
+      const created = (data.projects ?? []) as KpiProject[];
+      if (created.length) {
+        setProjects((prev) => [...created, ...prev]);
+      }
+      const skipped = Number(data.skipped || 0);
+      setProjectImportNote(
+        [
+          `${created.length} rencana kerja masuk.`,
+          skipped ? `${skipped} baris dilewati karena sudah ada.` : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
+      );
+      router.refresh();
+    } catch {
+      setError("Koneksi gagal / server error. Coba lagi.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function importActivityFile(file: File) {
     setSaving(true);
     setError(null);
@@ -2499,10 +2640,14 @@ export function DepartmentKpiWorkspace({
         status: fd.get("status"),
         frequency: activityFreq,
         assigneeStaffId: canPickEmployeeName
-          ? activityOwnerPick || null
+          ? activityOwnerPick || defaultEmployeePick || null
           : editingActivity?.assigneeStaffId || sessionUser?.staffId || null,
         collaboratorStaffIds,
         activityDate: fd.get("activityDate") || null,
+        startTime: fd.get("startTime") || "",
+        endTime: fd.get("endTime") || "",
+        priority: fd.get("priority") || "",
+        unit: fd.get("unit") || "",
       }),
     });
     const data = await res.json().catch(() => ({}));
@@ -2795,9 +2940,15 @@ export function DepartmentKpiWorkspace({
             value={deptId}
             disabled={staffLimited || departments.length <= 1}
             onChange={(e) => {
-              setDeptId(e.target.value);
+              const nextDept = e.target.value;
+              setDeptId(nextDept);
               setScoreStaffId("all");
               setScorePeriod("all");
+              const next = new URLSearchParams(searchParams.toString());
+              next.set("dept", nextDept);
+              router.replace(`/kpi/departments?${next.toString()}`, {
+                scroll: false,
+              });
             }}
           >
             {departments.map((d) => (
@@ -2849,7 +3000,7 @@ export function DepartmentKpiWorkspace({
               type="button"
               onClick={() => {
                 setTab(t.id);
-                const next = new URLSearchParams();
+                const next = withDept(new URLSearchParams());
                 next.set("tab", t.id);
                 if (t.id === "kegiatan") {
                   if (activityProgress !== "all") {
@@ -2879,7 +3030,90 @@ export function DepartmentKpiWorkspace({
         ) : null}
 
         {tab === "project" ? (
-          <div className="grid gap-4 p-4 lg:grid-cols-[1fr_1.1fr]">
+          <>
+          <div className="hidden print:block print-report p-4">
+            <p className="text-[11px] text-slate-500">{companyName}</p>
+            <p className="mt-0.5 text-xl font-semibold text-slate-900">
+              Laporan Project
+            </p>
+            <div className="mt-2 space-y-0.5 text-[12px] text-slate-600">
+              <p>Departemen: {deptPrintLabel}</p>
+              <p>Nama karyawan: {printEmployeeName}</p>
+              <p>User: {printUsername}</p>
+              <p>Periode: {periodExportLabel(reportDateFrom, reportDateTo)}</p>
+              <p>Dicetak: {printedAt || "—"}</p>
+            </div>
+            {printProjectGroups(
+              filteredProjects
+                .filter((project) => {
+                  const date = project.startDate || project.createdAt.slice(0, 10);
+                  if (reportDateFrom && date < reportDateFrom) return false;
+                  if (reportDateTo && date > reportDateTo) return false;
+                  return true;
+                })
+                .sort((a, b) => {
+                  const dateA = a.startDate || a.createdAt.slice(0, 10);
+                  const dateB = b.startDate || b.createdAt.slice(0, 10);
+                  if (dateA !== dateB) return dateA.localeCompare(dateB);
+                  return (a.startTime || "99:99").localeCompare(b.startTime || "99:99");
+                }),
+            ).map((group) => (
+              <div key={group.label} className="mt-4">
+                <p className="mb-1.5 text-sm font-semibold text-slate-900">
+                  {group.label} ({group.items.length})
+                </p>
+                <table className="print-report-table w-full text-left text-[11px]">
+                  <thead>
+                    <tr>
+                      <th>No</th>
+                      {printProjectsUseTiming ? (
+                        <>
+                          <th>Tanggal</th>
+                          <th>From – To</th>
+                        </>
+                      ) : null}
+                      <th>Project</th>
+                      <th>Deskripsi</th>
+                      <th>Status</th>
+                      {printProjectsUseTiming ? null : <th>Tanggal</th>}
+                      <th>PIC</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {group.items.map((project, index) => (
+                      <tr key={project.id}>
+                        <td>{index + 1}</td>
+                        {printProjectsUseTiming ? (
+                          <>
+                            <td>
+                              {project.startDate
+                                ? new Date(project.startDate).toLocaleDateString("id-ID")
+                                : "—"}
+                            </td>
+                            <td>
+                              {formatTimeRange(project.startTime, project.endTime) || "—"}
+                            </td>
+                          </>
+                        ) : null}
+                        <td className="font-medium">{project.title}</td>
+                        <td className="whitespace-pre-wrap">{project.description || "—"}</td>
+                        <td>{PROJECT_STATUS[project.status]}</td>
+                        {printProjectsUseTiming ? null : (
+                          <td>
+                            {project.startDate
+                              ? new Date(project.startDate).toLocaleDateString("id-ID")
+                              : "—"}
+                          </td>
+                        )}
+                        <td>{staffName(project.ownerStaffId)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ))}
+          </div>
+          <div className="grid gap-4 p-4 print:hidden lg:grid-cols-[1fr_1.1fr]">
             {viewingProject ? (
               <div className="space-y-3 rounded-xl border border-line bg-bg-elevated/40 p-4">
                 <div className="flex items-start justify-between gap-2">
@@ -2942,6 +3176,29 @@ export function DepartmentKpiWorkspace({
                         : "—"}
                     </dd>
                   </div>
+                  {formatTimeRange(viewingProject.startTime, viewingProject.endTime) ? (
+                    <div>
+                      <dt className="text-xs text-ink-muted">Waktu</dt>
+                      <dd className="font-medium">
+                        {formatTimeRange(
+                          viewingProject.startTime,
+                          viewingProject.endTime,
+                        )}
+                      </dd>
+                    </div>
+                  ) : null}
+                  {viewingProject.priority ? (
+                    <div>
+                      <dt className="text-xs text-ink-muted">Prioritas</dt>
+                      <dd className="font-medium">{viewingProject.priority}</dd>
+                    </div>
+                  ) : null}
+                  {viewingProject.unit ? (
+                    <div>
+                      <dt className="text-xs text-ink-muted">Unit</dt>
+                      <dd className="font-medium">{viewingProject.unit}</dd>
+                    </div>
+                  ) : null}
                 </dl>
                 {viewingProject.description ? (
                   <div>
@@ -3019,7 +3276,7 @@ export function DepartmentKpiWorkspace({
                 </h3>
                 <EmployeeNameField
                   canPick={canPickEmployeeName}
-                  value={projectOwnerPick}
+                  value={projectOwnerPick || defaultEmployeePick}
                   display={
                     projectOwnerUsername
                       ? `${projectOwnerName} (${projectOwnerUsername})`
@@ -3028,6 +3285,14 @@ export function DepartmentKpiWorkspace({
                   options={employeePickOptions}
                   onChange={setProjectOwnerPick}
                 />
+                {showProjectTiming ? (
+                  <JobListTimingFields
+                    startTime={editingProject?.startTime}
+                    endTime={editingProject?.endTime}
+                    priority={editingProject?.priority}
+                    unit={editingProject?.unit}
+                  />
+                ) : null}
                 <input
                   name="title"
                   required
@@ -3125,6 +3390,57 @@ export function DepartmentKpiWorkspace({
               </form>
             )}
             <div className="space-y-2">
+              {showProjectJobListTools ? (
+                <div className="rounded-xl border border-dashed border-line p-3 print:hidden">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-medium">Job list rencana kerja</p>
+                      <p className="mt-1 max-w-xl text-[11px] text-ink-muted">
+                        Template Excel berwaktu untuk Afriyani Endah Gunarti.
+                        Karyawan lain tetap memakai form project biasa.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <a
+                        href={`/api/kpi/projects/template?departmentId=${encodeURIComponent(deptId)}&staffId=${encodeURIComponent(jobListStaffId)}`}
+                        className="rounded-xl border border-line px-3 py-2 text-xs font-medium hover:bg-bg-elevated"
+                      >
+                        Unduh template
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => window.print()}
+                        className="rounded-xl border border-line px-3 py-2 text-xs font-medium hover:bg-bg-elevated"
+                      >
+                        Cetak laporan
+                      </button>
+                      <a
+                        href={`/api/kpi/projects/export?departmentId=${encodeURIComponent(deptId)}&from=${encodeURIComponent(reportDateFrom)}&to=${encodeURIComponent(reportDateTo)}&staffId=${encodeURIComponent(jobListStaffId)}`}
+                        className="rounded-xl bg-brand px-3 py-2 text-xs font-medium text-white"
+                      >
+                        Download laporan
+                      </a>
+                    </div>
+                  </div>
+                  <label className="mt-3 flex cursor-pointer items-center justify-center rounded-xl bg-brand px-4 py-2.5 text-sm font-medium text-white hover:bg-brand-deep">
+                    {saving ? "Mengunggah..." : "Unggah Excel job list"}
+                    <input
+                      type="file"
+                      accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                      className="sr-only"
+                      disabled={saving || !deptId}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = "";
+                        if (file) void importProjectFile(file);
+                      }}
+                    />
+                  </label>
+                  {projectImportNote ? (
+                    <p className="mt-2 text-xs text-ink-muted">{projectImportNote}</p>
+                  ) : null}
+                </div>
+              ) : null}
               <div className="flex flex-wrap items-center gap-1">
                 {PROGRESS_FILTERS.map((f) => {
                   const count =
@@ -3188,6 +3504,10 @@ export function DepartmentKpiWorkspace({
                           <p className="mt-1 text-xs text-ink-muted">
                             {PROJECT_STATUS[p.status]} · {p.progressPercent}% ·{" "}
                             {fnName(p.kpiFunctionId)}
+                            {formatTimeRange(p.startTime, p.endTime)
+                              ? ` · ${formatTimeRange(p.startTime, p.endTime)}`
+                              : ""}
+                            {p.priority ? ` · ${p.priority}` : ""}
                             {collaboratorLabel(p.collaboratorStaffIds)
                               ? ` · terlibat: ${collaboratorLabel(p.collaboratorStaffIds)}`
                               : ""}
@@ -3251,6 +3571,7 @@ export function DepartmentKpiWorkspace({
               )}
             </div>
           </div>
+          </>
         ) : null}
 
         {tab === "kegiatan" ? (
@@ -3290,11 +3611,13 @@ export function DepartmentKpiWorkspace({
                   <p className="mt-1 max-w-xl text-[11px] text-ink-muted">
                     {currentDept?.code === "MKT" && activityFreq === "daily"
                       ? "Marketing bisa mengisi form laporan harian, atau mengunggah file Excel/Word yang sama."
-                      : "File Excel atau Word masuk ke daftar kegiatan."}
+                      : showActivityTiming || sessionUsesJobList
+                        ? "Unggah job list Excel berwaktu. Kolom Waktu, Unit, Prioritas, Status, dan Catatan akan masuk ke kegiatan."
+                        : "File Excel atau Word masuk ke daftar kegiatan."}
                   </p>
                 </div>
                 <a
-                  href={`/api/kpi/activities/template?departmentId=${encodeURIComponent(deptId)}`}
+                  href={`/api/kpi/activities/template?departmentId=${encodeURIComponent(deptId)}&staffId=${encodeURIComponent(activityTimingStaffId || sessionUser?.staffId || "")}`}
                   className="rounded-xl border border-line px-3 py-2 text-xs font-medium hover:bg-bg-elevated"
                 >
                   Unduh template
@@ -3362,33 +3685,68 @@ export function DepartmentKpiWorkspace({
                     <table className="print-report-table w-full text-left text-[11px]">
                       <colgroup>
                         <col className="w-[4%]" />
-                        <col className="w-[22%]" />
-                        <col className="w-[10%]" />
-                        <col className="w-[24%]" />
-                        <col className="w-[10%]" />
-                        <col className="w-[12%]" />
+                        {printUsesTiming ? (
+                          <>
+                            <col className="w-[11%]" />
+                            <col className="w-[12%]" />
+                          </>
+                        ) : null}
                         <col className="w-[18%]" />
+                        <col className="w-[9%]" />
+                        <col className="w-[20%]" />
+                        <col className="w-[9%]" />
+                        {printUsesTiming ? null : <col className="w-[11%]" />}
+                        <col className="w-[16%]" />
                       </colgroup>
                       <thead>
                         <tr>
                           <th>No</th>
+                          {printUsesTiming ? (
+                            <>
+                              <th>Tanggal</th>
+                              <th>From – To</th>
+                            </>
+                          ) : null}
                           <th>Kegiatan</th>
                           <th>Entity</th>
                           <th>Remark / Deskripsi</th>
                           <th>Status</th>
-                          <th>Tanggal</th>
+                          {printUsesTiming ? null : <th>Tanggal</th>}
                           <th>PIC</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {group.items.map((a, i) => (
+                        {[...group.items]
+                          .sort((a, b) => {
+                            const dateA = a.activityDate || a.createdAt.slice(0, 10);
+                            const dateB = b.activityDate || b.createdAt.slice(0, 10);
+                            if (dateA !== dateB) return dateA.localeCompare(dateB);
+                            return (a.startTime || "99:99").localeCompare(
+                              b.startTime || "99:99",
+                            );
+                          })
+                          .map((a, i) => (
                           <tr key={a.id}>
                             <td>{i + 1}</td>
+                            {printUsesTiming ? (
+                              <>
+                                <td className="whitespace-nowrap">
+                                  {a.activityDate
+                                    ? new Date(a.activityDate).toLocaleDateString(
+                                        "id-ID",
+                                      )
+                                    : "—"}
+                                </td>
+                                <td className="whitespace-nowrap">
+                                  {formatTimeRange(a.startTime, a.endTime) || "—"}
+                                </td>
+                              </>
+                            ) : null}
                             <td className="font-medium">
                               {activityReportTitle(a.title)}
                             </td>
                             <td className="whitespace-nowrap">
-                              {activityCompanyName(a.description) || "—"}
+                              {activityCompanyName(a.description) || a.unit || "—"}
                             </td>
                             <td className="whitespace-pre-wrap text-slate-600">
                               {activityRemark(a.description) || "—"}
@@ -3396,13 +3754,15 @@ export function DepartmentKpiWorkspace({
                             <td className="whitespace-nowrap">
                               {ACTIVITY_STATUS[a.status]}
                             </td>
-                            <td className="whitespace-nowrap">
-                              {a.activityDate
-                                ? new Date(a.activityDate).toLocaleDateString(
-                                    "id-ID",
-                                  )
-                                : "—"}
-                            </td>
+                            {printUsesTiming ? null : (
+                              <td className="whitespace-nowrap">
+                                {a.activityDate
+                                  ? new Date(a.activityDate).toLocaleDateString(
+                                      "id-ID",
+                                    )
+                                  : "—"}
+                              </td>
+                            )}
                             <td
                               className={
                                 collaboratorLabel(a.collaboratorStaffIds)
@@ -3473,7 +3833,7 @@ export function DepartmentKpiWorkspace({
               </h3>
               <EmployeeNameField
                 canPick={canPickEmployeeName}
-                value={activityOwnerPick}
+                value={activityOwnerPick || defaultEmployeePick}
                 display={
                   activityOwnerUsername
                     ? `${activityOwnerName} (${activityOwnerUsername})`
@@ -3482,6 +3842,14 @@ export function DepartmentKpiWorkspace({
                 options={employeePickOptions}
                 onChange={setActivityOwnerPick}
               />
+              {showActivityTiming ? (
+                <JobListTimingFields
+                  startTime={editingActivity?.startTime}
+                  endTime={editingActivity?.endTime}
+                  priority={editingActivity?.priority}
+                  unit={editingActivity?.unit}
+                />
+              ) : null}
               {currentDept?.code === "IT" ? (
                 <div className="flex gap-1 rounded-xl bg-bg-elevated p-1">
                   {(
@@ -3932,6 +4300,10 @@ export function DepartmentKpiWorkspace({
                             {a.activityDate
                               ? ` · ${new Date(a.activityDate).toLocaleDateString("id-ID")}`
                               : ""}
+                            {formatTimeRange(a.startTime, a.endTime)
+                              ? ` · ${formatTimeRange(a.startTime, a.endTime)}`
+                              : ""}
+                            {a.priority ? ` · ${a.priority}` : ""}
                             {a.photoUrls?.length
                               ? ` · ${a.photoUrls.length} foto`
                               : ""}
@@ -3960,7 +4332,7 @@ export function DepartmentKpiWorkspace({
                             onClick={() => {
                               setTargetWaActivityId(a.id);
                               setTab("lapor_wa");
-                              const next = new URLSearchParams();
+                              const next = withDept(new URLSearchParams());
                               next.set("tab", "lapor_wa");
                               router.push(`/kpi/departments?${next.toString()}`, {
                                 scroll: false,
@@ -4198,8 +4570,14 @@ export function DepartmentKpiWorkspace({
                     value={deptId}
                     disabled={staffLimited || departments.length <= 1}
                     onChange={(e) => {
-                      setDeptId(e.target.value);
+                      const nextDept = e.target.value;
+                      setDeptId(nextDept);
                       setScoreStaffId("all");
+                      const next = new URLSearchParams(searchParams.toString());
+                      next.set("dept", nextDept);
+                      router.replace(`/kpi/departments?${next.toString()}`, {
+                        scroll: false,
+                      });
                     }}
                   >
                     {departments.map((d) => (

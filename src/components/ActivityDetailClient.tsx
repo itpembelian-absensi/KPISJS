@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { ActivityPhotoSlider } from "@/components/ActivityPhotoSlider";
 import { ActivityDocumentList } from "@/components/ActivityDocumentList";
+import { formatTimeRange } from "@/lib/staff-timing";
 import {
   activityCompanyName,
   activityDisplayTitle,
@@ -297,6 +298,26 @@ export function ActivityDetailClient({
                 : "—"}
             </dd>
           </div>
+          {formatTimeRange(activity.startTime, activity.endTime) ? (
+            <div>
+              <dt className="text-xs text-ink-muted">Waktu</dt>
+              <dd className="mt-0.5 font-medium">
+                {formatTimeRange(activity.startTime, activity.endTime)}
+              </dd>
+            </div>
+          ) : null}
+          {activity.priority ? (
+            <div>
+              <dt className="text-xs text-ink-muted">Prioritas</dt>
+              <dd className="mt-0.5 font-medium">{activity.priority}</dd>
+            </div>
+          ) : null}
+          {activity.unit ? (
+            <div>
+              <dt className="text-xs text-ink-muted">Unit</dt>
+              <dd className="mt-0.5 font-medium">{activity.unit}</dd>
+            </div>
+          ) : null}
           <div>
             <dt className="text-xs text-ink-muted">Fungsi KPI</dt>
             <dd className="mt-0.5 font-medium">{kpiFunction?.name ?? "—"}</dd>

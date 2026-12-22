@@ -100,8 +100,33 @@ export type ActivityReportGroup = {
   rows: WorkReportRow[];
 };
 
-function isPendingReportTitle(title: string) {
-  return /^pending\b/i.test(title.trim());
+const ACTIVITY_STATUS_GROUPS: Array<{
+  id: string;
+  label: string;
+  match: (status: KpiActivity["status"]) => boolean;
+}> = [
+  {
+    id: "berjalan",
+    label: "Berjalan",
+    match: (status) => status === "in_progress" || status === "planned",
+  },
+  {
+    id: "selesai",
+    label: "Selesai",
+    match: (status) => status === "done",
+  },
+  {
+    id: "batal",
+    label: "Batal",
+    match: (status) => status === "cancelled",
+  },
+];
+
+function byActivitySchedule(a: KpiActivity, b: KpiActivity) {
+  const dateA = a.activityDate || a.createdAt.slice(0, 10);
+  const dateB = b.activityDate || b.createdAt.slice(0, 10);
+  if (dateA !== dateB) return dateA.localeCompare(dateB);
+  return (a.startTime || "99:99").localeCompare(b.startTime || "99:99");
 }
 
 export function buildActivityReportGroups(
@@ -111,36 +136,28 @@ export function buildActivityReportGroups(
   projects: KpiProject[],
   functions: KpiFunction[],
 ): ActivityReportGroup[] {
-  const daily = activities.filter((a) => !isPendingReportTitle(a.title));
-  const pending = activities.filter((a) => isPendingReportTitle(a.title));
-  const groups: ActivityReportGroup[] = [];
-  if (daily.length > 0 || pending.length === 0) {
-    groups.push({
-      id: "kegiatan",
-      label: "Kegiatan",
-      rows: buildActivityRows(
-        daily,
-        departments,
-        staff,
-        projects,
-        functions,
-      ),
-    });
+  if (activities.length === 0) {
+    return [{ id: "berjalan", label: "Berjalan", rows: [] }];
   }
-  if (pending.length > 0) {
-    groups.push({
-      id: "pending",
-      label: "Pekerjaan Pending",
-      rows: buildActivityRows(
-        pending,
-        departments,
-        staff,
-        projects,
-        functions,
-      ),
-    });
-  }
-  return groups;
+  return ACTIVITY_STATUS_GROUPS.flatMap((group) => {
+    const matched = activities
+      .filter((activity) => group.match(activity.status))
+      .sort(byActivitySchedule);
+    if (matched.length === 0) return [];
+    return [
+      {
+        id: group.id,
+        label: group.label,
+        rows: buildActivityRows(
+          matched,
+          departments,
+          staff,
+          projects,
+          functions,
+        ),
+      },
+    ];
+  });
 }
 
 export function activityReportSheetRows(
@@ -162,6 +179,7 @@ export function activityReportSheetRows(
     "Remark / Deskripsi",
     "Status",
     "Tanggal",
+    "From – To",
     "PIC",
     "Fungsi KPI",
     "Project",
@@ -185,6 +203,7 @@ export function activityReportSheetRows(
         r.remarkLabel,
         r.statusLabel,
         r.dateLabel,
+        r.timeLabel === "—" ? "" : r.timeLabel,
         r.picLabel,
         r.functionLabel,
         r.projectLabel,

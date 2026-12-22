@@ -19,6 +19,8 @@ import {
 } from "@/lib/activity-report";
 import { buildActivityReportPdf } from "@/lib/activity-report-pdf";
 import { getCompanyName } from "@/lib/branding";
+import { buildActivityJobListReport } from "@/lib/job-list";
+import { usesJobListTiming } from "@/lib/staff-timing";
 import { listKpiActivities, listKpiProjects } from "@/lib/kpi-ops";
 import {
   getUserBySessionToken,
@@ -89,15 +91,30 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
+  const staff = listStaff(true);
+  const sessionStaff = user.staffId
+    ? staff.find((member) => member.id === user.staffId) ?? null
+    : null;
+  let scopedActivities = listKpiActivities(departmentId);
+  if (
+    isStaffDeptKpiLimited(user.role) &&
+    user.staffId &&
+    usesJobListTiming(sessionStaff, user)
+  ) {
+    scopedActivities = scopedActivities.filter(
+      (activity) =>
+        activity.assigneeStaffId === user.staffId ||
+        (activity.collaboratorStaffIds ?? []).includes(user.staffId as string),
+    );
+  }
   const activities = filterActivitiesForExport(
-    listKpiActivities(departmentId),
+    scopedActivities,
     progress,
     from,
     to,
   );
   const projects = listKpiProjects(departmentId);
   const departments = listDepartments(true);
-  const staff = listStaff(true);
   const functions = listKpiFunctions();
   const groups = buildActivityReportGroups(
     activities,
@@ -119,6 +136,32 @@ export async function GET(req: NextRequest) {
     staffId: user.staffId,
   });
   const username = user.username || "—";
+
+  const jobListExport =
+    format !== "pdf" &&
+    (usesJobListTiming(sessionStaff, user) ||
+      (activities.length > 0 &&
+        activities.every((activity) => {
+          const owner = staff.find((member) => member.id === activity.assigneeStaffId);
+          return usesJobListTiming(owner);
+        })));
+  if (jobListExport) {
+    const department = departments.find((item) => item.id === departmentId);
+    const buffer = buildActivityJobListReport({
+      activities,
+      staff,
+      departmentName: department?.name || deptText,
+      personName: employeeName,
+    });
+    const filename = `job-list-kegiatan-${from}-${to}.xlsx`;
+    return new NextResponse(new Uint8Array(buffer), {
+      headers: {
+        "Content-Type":
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "Content-Disposition": `attachment; filename="${filename}"`,
+      },
+    });
+  }
 
   if (format === "pdf") {
     const buffer = await buildActivityReportPdf({
@@ -184,6 +227,9 @@ export async function GET(req: NextRequest) {
         "Remark / Deskripsi",
         "Status",
         "Tanggal",
+        "Waktu",
+        "Prioritas",
+        "Unit",
         "PIC",
         "Fungsi KPI",
         "Project",
@@ -191,13 +237,20 @@ export async function GET(req: NextRequest) {
         "Dokumen",
       ],
       ...(g.rows.length
-        ? g.rows.map((r, i) => [
+        ? g.rows.map((r, i) => {
+            const activity = activities.find((item) => item.id === r.id);
+            return [
             i + 1,
             r.title,
             r.companyLabel,
             r.remarkLabel,
             r.statusLabel,
             r.dateLabel,
+            activity
+              ? [activity.startTime, activity.endTime].filter(Boolean).join(" – ")
+              : "",
+            activity?.priority ?? "",
+            activity?.unit ?? "",
             r.picLabel,
             r.functionLabel,
             r.projectLabel,
@@ -205,8 +258,9 @@ export async function GET(req: NextRequest) {
             r.documents.length
               ? r.documents.map((d) => d.name).join("; ")
               : "",
-          ])
-        : [["", "(belum ada kegiatan)", "", "", "", "", "", "", "", "", ""]]),
+          ];
+          })
+        : [["", "(belum ada kegiatan)", "", "", "", "", "", "", "", "", "", "", "", ""]]),
     ];
     XLSX.utils.book_append_sheet(
       wb,

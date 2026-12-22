@@ -14,6 +14,11 @@ import {
   WEEKDAYS,
 } from "./daily-report";
 import { findEntityByName } from "./entity-ops";
+import {
+  mapJobListActivityStatus,
+  parseJobListWorkbook,
+} from "./job-list";
+import { usesJobListTiming } from "./staff-timing";
 import { getDepartment, listKpiFunctions, listStaff } from "./store";
 import {
   activityCompanyName,
@@ -263,6 +268,10 @@ type Draft = {
   functionName: string;
   projectName: string;
   collaboratorNames?: string;
+  startTime?: string;
+  endTime?: string;
+  priority?: string;
+  unit?: string;
   detail?: DailyReportDetail | null;
 };
 
@@ -917,6 +926,11 @@ export function importActivitiesFromExcel(
     ? (input.frequency as KpiActivityFrequency)
     : "daily";
 
+  const jobList = parseJobListWorkbook(buffer);
+  if (!jobList.error) {
+    return importJobListActivities(jobList, department, frequency, input.defaultAssigneeStaffId ?? null);
+  }
+
   let workbook: XLSX.WorkBook;
   try {
     workbook = XLSX.read(buffer, { type: "buffer", cellDates: false });
@@ -1021,6 +1035,49 @@ async function importActivitiesFromWord(
     department,
     frequency,
     input.defaultAssigneeStaffId ?? null,
+  );
+}
+
+function importJobListActivities(
+  parsed: ReturnType<typeof parseJobListWorkbook>,
+  department: Department,
+  frequency: KpiActivityFrequency,
+  defaultAssigneeStaffId: string | null,
+) {
+  if (parsed.rows.length === 0) {
+    return emptyImport([]);
+  }
+  const staff = listStaff(true).filter((item) => item.departmentId === department.id);
+  const named = parsed.personName
+    ? staff.find((item) => {
+        const name = item.name.toLowerCase();
+        const needle = parsed.personName.toLowerCase();
+        return name === needle || name.includes(needle) || needle.includes(name);
+      }) ?? null
+    : null;
+  const timingStaff =
+    named && usesJobListTiming(named)
+      ? named
+      : staff.find((item) => usesJobListTiming(item)) ?? null;
+  const drafts: Draft[] = parsed.rows.map((row) => ({
+    title: row.title,
+    description: row.notes,
+    status: mapJobListActivityStatus(row.statusRaw),
+    activityDate: row.date,
+    assigneeName: named?.name || timingStaff?.name || "",
+    functionName: "",
+    projectName: "",
+    startTime: row.startTime,
+    endTime: row.endTime,
+    priority: row.priority,
+    unit: row.unit,
+  }));
+  return saveActivityDrafts(
+    drafts,
+    [],
+    department,
+    frequency,
+    named?.id ?? timingStaff?.id ?? defaultAssigneeStaffId,
   );
 }
 
@@ -1142,6 +1199,10 @@ function saveActivityDrafts(
       status: draft.status,
       frequency,
       activityDate: draft.activityDate,
+      startTime: draft.startTime ?? "",
+      endTime: draft.endTime ?? "",
+      priority: draft.priority ?? "",
+      unit: draft.unit ?? "",
       assigneeStaffId: assignee?.id ?? null,
       kpiFunctionId: kpiFunction?.id ?? null,
       projectId: project?.id ?? null,

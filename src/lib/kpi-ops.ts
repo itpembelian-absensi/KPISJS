@@ -4,6 +4,7 @@ import { getDb, getMeta, setMeta } from "./db";
 import { rollupMaju, type MajuWeightedScore } from "./kpi-maju";
 import { listMajuGroups } from "./kpi-maju-ops";
 import { parseDailyReport } from "./daily-report";
+import { normalizePriority, parseClockTime } from "./staff-timing";
 import { listDepartments, listKpiFunctions, listStaff } from "./store";
 import type {
   KpiActivity,
@@ -20,6 +21,21 @@ const ACTIVITY_FREQUENCIES: KpiActivityFrequency[] = [
   "weekly",
   "monthly",
 ];
+
+function timingText(value: string | null | undefined, fallback = ""): string {
+  if (value == null) return fallback;
+  return String(value).trim();
+}
+
+function timingClock(value: string | null | undefined, fallback = ""): string {
+  if (value == null) return fallback;
+  return parseClockTime(String(value));
+}
+
+function timingPriority(value: string | null | undefined, fallback = ""): string {
+  if (value == null) return fallback;
+  return normalizePriority(String(value));
+}
 
 function normalizeFrequency(
   value: string | null | undefined,
@@ -42,6 +58,10 @@ type ProjectRow = {
   collaborator_staff_ids_json?: string | null;
   start_date: string | null;
   end_date: string | null;
+  start_time?: string | null;
+  end_time?: string | null;
+  priority?: string | null;
+  unit?: string | null;
   progress_percent: number;
   created_at: string;
   updated_at: string;
@@ -60,6 +80,10 @@ type ActivityRow = {
   assignee_staff_id: string | null;
   collaborator_staff_ids_json?: string | null;
   activity_date: string | null;
+  start_time?: string | null;
+  end_time?: string | null;
+  priority?: string | null;
+  unit?: string | null;
   photo_urls_json?: string | null;
   document_urls_json?: string | null;
   detail_json?: string | null;
@@ -96,6 +120,10 @@ function mapProject(row: ProjectRow): KpiProject {
     ),
     startDate: row.start_date,
     endDate: row.end_date,
+    startTime: row.start_time ?? "",
+    endTime: row.end_time ?? "",
+    priority: row.priority ?? "",
+    unit: row.unit ?? "",
     progressPercent: Number(row.progress_percent),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -216,6 +244,10 @@ function mapActivity(row: ActivityRow): KpiActivity {
       row.collaborator_staff_ids_json,
     ),
     activityDate: row.activity_date,
+    startTime: row.start_time ?? "",
+    endTime: row.end_time ?? "",
+    priority: row.priority ?? "",
+    unit: row.unit ?? "",
     photoUrls: parsePhotoUrls(row.photo_urls_json),
     documents: parseDocuments(row.document_urls_json),
     detail: parseDailyReport(row.detail_json),
@@ -317,7 +349,8 @@ export function upsertKpiProject(
         `UPDATE kpi_projects SET
           department_id = ?, kpi_function_id = ?, title = ?, description = ?,
           status = ?, owner_staff_id = ?, collaborator_staff_ids_json = ?,
-          start_date = ?, end_date = ?,
+          start_date = ?, end_date = ?, start_time = ?, end_time = ?,
+          priority = ?, unit = ?,
           progress_percent = ?, updated_at = ?
          WHERE id = ?`,
       )
@@ -331,6 +364,10 @@ export function upsertKpiProject(
         JSON.stringify(collaboratorStaffIds),
         input.startDate ?? null,
         input.endDate ?? null,
+        timingClock(input.startTime, existing.start_time ?? ""),
+        timingClock(input.endTime, existing.end_time ?? ""),
+        timingPriority(input.priority, existing.priority ?? ""),
+        timingText(input.unit, existing.unit ?? ""),
         Number(input.progressPercent ?? existing.progress_percent),
         now,
         input.id,
@@ -357,6 +394,10 @@ export function upsertKpiProject(
     collaboratorStaffIds: parseCollaboratorStaffIds(input.collaboratorStaffIds),
     startDate: input.startDate ?? null,
     endDate: input.endDate ?? null,
+    startTime: timingClock(input.startTime),
+    endTime: timingClock(input.endTime),
+    priority: timingPriority(input.priority),
+    unit: timingText(input.unit),
     progressPercent: Number(input.progressPercent ?? 0),
     createdAt: now,
     updatedAt: now,
@@ -367,8 +408,9 @@ export function upsertKpiProject(
       `INSERT INTO kpi_projects (
         id, code, department_id, kpi_function_id, title, description, status,
         owner_staff_id, collaborator_staff_ids_json, start_date, end_date,
+        start_time, end_time, priority, unit,
         progress_percent, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       project.id,
@@ -382,6 +424,10 @@ export function upsertKpiProject(
       JSON.stringify(project.collaboratorStaffIds),
       project.startDate,
       project.endDate,
+      project.startTime,
+      project.endTime,
+      project.priority,
+      project.unit,
       project.progressPercent,
       project.createdAt,
       project.updatedAt,
@@ -456,7 +502,8 @@ export function upsertKpiActivity(
           score_indicator_id = ?, title = ?,
           description = ?, status = ?, frequency = ?, assignee_staff_id = ?,
           collaborator_staff_ids_json = ?,
-          activity_date = ?, detail_json = ?, updated_at = ?
+          activity_date = ?, start_time = ?, end_time = ?,
+          priority = ?, unit = ?, detail_json = ?, updated_at = ?
          WHERE id = ?`,
       )
       .run(
@@ -471,6 +518,10 @@ export function upsertKpiActivity(
         input.assigneeStaffId ?? null,
         JSON.stringify(collaboratorStaffIds),
         input.activityDate ?? null,
+        timingClock(input.startTime, existing.start_time ?? ""),
+        timingClock(input.endTime, existing.end_time ?? ""),
+        timingPriority(input.priority, existing.priority ?? ""),
+        timingText(input.unit, existing.unit ?? ""),
         input.detail === undefined
           ? (existing.detail_json ?? null)
           : input.detail == null
@@ -499,6 +550,10 @@ export function upsertKpiActivity(
     assigneeStaffId: input.assigneeStaffId ?? null,
     collaboratorStaffIds: parseCollaboratorStaffIds(input.collaboratorStaffIds),
     activityDate: input.activityDate ?? now.slice(0, 10),
+    startTime: timingClock(input.startTime),
+    endTime: timingClock(input.endTime),
+    priority: timingPriority(input.priority),
+    unit: timingText(input.unit),
     photoUrls: [],
     documents: [],
     detail: input.detail ?? null,
@@ -512,9 +567,9 @@ export function upsertKpiActivity(
         id, department_id, project_id, kpi_function_id, score_indicator_id,
         title, description,
         status, frequency, assignee_staff_id, collaborator_staff_ids_json,
-        activity_date, photo_urls_json,
+        activity_date, start_time, end_time, priority, unit, photo_urls_json,
         document_urls_json, detail_json, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       activity.id,
@@ -529,6 +584,10 @@ export function upsertKpiActivity(
       activity.assigneeStaffId,
       JSON.stringify(activity.collaboratorStaffIds),
       activity.activityDate,
+      activity.startTime,
+      activity.endTime,
+      activity.priority,
+      activity.unit,
       "[]",
       "[]",
       activity.detail == null ? null : JSON.stringify(activity.detail),

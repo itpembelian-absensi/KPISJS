@@ -744,6 +744,17 @@ function createSchema(db: Database.Database) {
       "ALTER TABLE kpi_activities ADD COLUMN collaborator_staff_ids_json TEXT NOT NULL DEFAULT '[]'",
     );
   }
+  const actTiming: Array<[string, string]> = [
+    ["start_time", "TEXT NOT NULL DEFAULT ''"],
+    ["end_time", "TEXT NOT NULL DEFAULT ''"],
+    ["priority", "TEXT NOT NULL DEFAULT ''"],
+    ["unit", "TEXT NOT NULL DEFAULT ''"],
+  ];
+  for (const [column, definition] of actTiming) {
+    if (!actNames.has(column)) {
+      db.exec(`ALTER TABLE kpi_activities ADD COLUMN ${column} ${definition}`);
+    }
+  }
 
   const projectCols = db
     .prepare("PRAGMA table_info(kpi_projects)")
@@ -753,6 +764,17 @@ function createSchema(db: Database.Database) {
     db.exec(
       "ALTER TABLE kpi_projects ADD COLUMN collaborator_staff_ids_json TEXT NOT NULL DEFAULT '[]'",
     );
+  }
+  const projectTiming: Array<[string, string]> = [
+    ["start_time", "TEXT NOT NULL DEFAULT ''"],
+    ["end_time", "TEXT NOT NULL DEFAULT ''"],
+    ["priority", "TEXT NOT NULL DEFAULT ''"],
+    ["unit", "TEXT NOT NULL DEFAULT ''"],
+  ];
+  for (const [column, definition] of projectTiming) {
+    if (!projectNames.has(column)) {
+      db.exec(`ALTER TABLE kpi_projects ADD COLUMN ${column} ${definition}`);
+    }
   }
 
   const deptCols = db
