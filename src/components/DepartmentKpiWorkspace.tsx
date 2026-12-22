@@ -4483,8 +4483,8 @@ export function DepartmentKpiWorkspace({
 {tab === "penilaian" ? (
           <div className="space-y-4 p-4">
             <div className="rounded-xl border border-brand/20 bg-brand-soft/40 p-4">
-              <div className="flex flex-wrap items-end justify-between gap-3">
-                <div>
+              <div className="flex items-start justify-between gap-4">
+                <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="font-semibold">Skor otomatis (Master Fungsi KPI)</h3>
                     <button
@@ -4514,22 +4514,22 @@ export function DepartmentKpiWorkspace({
                     <p className="mt-1 text-xs text-brand">{recalcMessage}</p>
                   ) : null}
                 </div>
-                <div className="text-right">
-                  <p className="text-xs text-ink-muted">
+                <div className="shrink-0 text-right">
+                  <p className="text-sm text-ink-muted">
                     Capaian tertimbang · {autoScores.scopeLabel}
                   </p>
-                  <p className="text-2xl font-semibold text-brand">
+                  <p className="mt-0.5 text-4xl font-semibold leading-none text-brand">
                     {autoScores.weightUsed > 0
                       ? formatScore(autoScores.overallPercent)
                       : "—"}
                     {autoScores.weightUsed > 0 &&
                     kpiGrade(autoScores.overallPercent) ? (
-                      <span className="ml-2 text-lg">
+                      <span className="ml-2 align-middle text-2xl">
                         {kpiGrade(autoScores.overallPercent)?.letter}
                       </span>
                     ) : null}
                   </p>
-                  <p className="text-xs text-ink-muted">
+                  <p className="mt-1.5 text-sm text-ink-muted">
                     Sebelum syarat ambang · bobot terpakai {autoScores.weightUsed}%
                     {autoScores.total > 0
                       ? ` · kegiatan ${autoScores.done}/${autoScores.total}`
