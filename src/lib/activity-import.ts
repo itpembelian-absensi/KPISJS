@@ -19,7 +19,7 @@ import {
   parseJobListWorkbook,
 } from "./job-list";
 import { usesJobListTiming } from "./staff-timing";
-import { assessmentFromPriority } from "./work-kpi";
+import { assessmentFromPriority, assessmentFromProject } from "./work-kpi";
 import { getDepartment, listKpiFunctions, listStaff } from "./store";
 import {
   activityCompanyName,
@@ -1177,14 +1177,25 @@ function saveActivityDrafts(
         : null);
     const kpiFunction = resolveFunction(functions, draft.functionName, warnings);
     const project = resolveProject(projects, draft.projectName, warnings);
-    const collaboratorStaffIds = resolveCollaborators(
-      otherDeptStaff,
-      staff,
-      draft.collaboratorNames ?? "",
-      assignee?.id ?? null,
-      warnings,
-    );
-    const description = normalizeImportedCompany(draft.description, warnings);
+    const collaboratorStaffIds = project
+      ? (project.collaboratorStaffIds ?? []).filter(
+          (id) => id !== (assignee?.id ?? null),
+        )
+      : resolveCollaborators(
+          otherDeptStaff,
+          staff,
+          draft.collaboratorNames ?? "",
+          assignee?.id ?? null,
+          warnings,
+        );
+    const description = project
+      ? composeActivityDescription(
+          activityCompanyName(project.description),
+          activityRemarkText(
+            normalizeImportedCompany(draft.description, warnings),
+          ),
+        )
+      : normalizeImportedCompany(draft.description, warnings);
     const key = duplicateKey(draft.title, draft.activityDate, draft.status, frequency);
     const previous = byKey.get(key);
     if ((previous && reportHasContent(previous.detail)) || seen.has(key)) {
@@ -1204,14 +1215,17 @@ function saveActivityDrafts(
       endTime: draft.endTime ?? "",
       priority: draft.priority ?? "",
       unit: draft.unit ?? "",
-      ...assessmentFromPriority({
-        priority: draft.priority,
-        dueDate: draft.activityDate,
-        completedDate: draft.activityDate,
-        status: draft.status,
-      }),
+      ...(project
+        ? assessmentFromProject(project)
+        : assessmentFromPriority({
+            priority: draft.priority,
+            dueDate: draft.activityDate,
+            completedDate: draft.activityDate,
+            status: draft.status,
+          })),
       assigneeStaffId: assignee?.id ?? null,
-      kpiFunctionId: kpiFunction?.id ?? null,
+      kpiFunctionId: project ? project.kpiFunctionId : (kpiFunction?.id ?? null),
+      scoreIndicatorId: project ? project.scoreIndicatorId : null,
       projectId: project?.id ?? null,
       ...(collaboratorStaffIds.length > 0 || !previous
         ? { collaboratorStaffIds }

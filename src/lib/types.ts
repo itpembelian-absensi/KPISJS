@@ -237,6 +237,8 @@ export interface KpiProject {
   code: string;
   departmentId: string;
   kpiFunctionId: string | null;
+  /** Aturan skor KPI yang dipilih untuk project ini. */
+  scoreIndicatorId: string | null;
   title: string;
   description: string;
   status: KpiProjectStatus;
@@ -475,6 +477,8 @@ export interface MeetingItem {
   startDate: string;
   /** Jadwal / Target selesai pekerjaan */
   dueDate: string;
+  /** Project yang ditautkan. Kosong = bahasan tidak mengambil data project. */
+  projectId: string;
   status: MeetingItemStatus;
   /** Tanggal-tanggal meeting yang sudah membahas bahasan ini. */
   sessions: MeetingItemSession[];

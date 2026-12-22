@@ -88,6 +88,7 @@ type ProjectRow = {
   code: string;
   department_id: string;
   kpi_function_id: string | null;
+  score_indicator_id?: string | null;
   title: string;
   description: string;
   status: string;
@@ -159,6 +160,7 @@ function mapProject(row: ProjectRow): KpiProject {
     code: row.code,
     departmentId: row.department_id,
     kpiFunctionId: row.kpi_function_id,
+    scoreIndicatorId: row.score_indicator_id || null,
     title: row.title,
     description: row.description,
     status: row.status as KpiProjectStatus,
@@ -172,7 +174,7 @@ function mapProject(row: ProjectRow): KpiProject {
     endTime: row.end_time ?? "",
     priority: row.priority ?? "",
     unit: row.unit ?? "",
-    workCategory: row.work_category ?? "",
+    workCategory: normalizeWorkCategory(row.work_category),
     difficultyLevel: row.difficulty_level ?? "",
     completedDate: row.completed_date ?? "",
     delayCause: row.delay_cause ?? "",
@@ -302,7 +304,7 @@ function mapActivity(row: ActivityRow): KpiActivity {
     endTime: row.end_time ?? "",
     priority: row.priority ?? "",
     unit: row.unit ?? "",
-    workCategory: row.work_category ?? "",
+    workCategory: normalizeWorkCategory(row.work_category),
     difficultyLevel: row.difficulty_level ?? "",
     dueDate: row.due_date ?? "",
     completedDate: row.completed_date ?? "",
@@ -408,7 +410,8 @@ export function upsertKpiProject(
     getDb()
       .prepare(
         `UPDATE kpi_projects SET
-          department_id = ?, kpi_function_id = ?, title = ?, description = ?,
+          department_id = ?, kpi_function_id = ?, score_indicator_id = ?,
+          title = ?, description = ?,
           status = ?, owner_staff_id = ?, collaborator_staff_ids_json = ?,
           start_date = ?, end_date = ?, start_time = ?, end_time = ?,
           priority = ?, unit = ?,
@@ -420,6 +423,9 @@ export function upsertKpiProject(
       .run(
         input.departmentId,
         input.kpiFunctionId ?? null,
+        input.scoreIndicatorId === undefined
+          ? (existing.score_indicator_id ?? null)
+          : input.scoreIndicatorId,
         title,
         input.description ?? existing.description,
         input.status ?? existing.status,
@@ -463,6 +469,7 @@ export function upsertKpiProject(
     code,
     departmentId: input.departmentId,
     kpiFunctionId: input.kpiFunctionId ?? null,
+    scoreIndicatorId: input.scoreIndicatorId ?? null,
     title,
     description: input.description ?? "",
     status: input.status ?? "planned",
@@ -491,18 +498,19 @@ export function upsertKpiProject(
   getDb()
     .prepare(
       `INSERT INTO kpi_projects (
-        id, code, department_id, kpi_function_id, title, description, status,
+        id, code, department_id, kpi_function_id, score_indicator_id, title, description, status,
         owner_staff_id, collaborator_staff_ids_json, start_date, end_date,
         start_time, end_time, priority, unit,
         work_category, difficulty_level, completed_date, delay_cause, quality_score,
         progress_percent, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       project.id,
       project.code,
       project.departmentId,
       project.kpiFunctionId,
+      project.scoreIndicatorId,
       project.title,
       project.description,
       project.status,
@@ -617,7 +625,7 @@ export function upsertKpiActivity(
         timingPriority(input.priority, existing.priority ?? ""),
         timingText(input.unit, existing.unit ?? ""),
         input.workCategory == null
-          ? (existing.work_category ?? "")
+          ? normalizeWorkCategory(existing.work_category)
           : normalizeWorkCategory(input.workCategory),
         lockedDifficulty(
           input.difficultyLevel,

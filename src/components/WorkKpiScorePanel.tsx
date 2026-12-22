@@ -44,7 +44,8 @@ export function WorkKpiScorePanel({
           <h3 className="font-semibold">Penilaian bobot pekerjaan</h3>
           <p className="mt-1 text-xs text-ink-muted">
             Lima komponen, total 100%. Pekerjaan sulit tidak disamakan dengan
-            pekerjaan rutin. Bahasan notulen masuk kategori project. {scopeLabel}
+            pekerjaan rutin. Bahasan notulen yang ditautkan ke project masuk
+            kategori project. {scopeLabel}
             {result.jobs > 0 ? ` · ${result.jobs} pekerjaan` : ""}
             {result.points > 0
               ? ` · ${result.points.toLocaleString("id-ID")} poin`
@@ -98,9 +99,9 @@ export function WorkKpiScorePanel({
             ))}
           </ul>
           <p className="mt-2 text-[11px] text-ink-muted">
-            Poin = faktor × 10. Project dan semua bahasan notulen memakai bobot
-            terbesar 2,5, yaitu 25 poin. Sepuluh pekerjaan sangat mudah bernilai 10
-            poin.
+            Poin = faktor × 10. Project dan bahasan notulen yang ditautkan ke
+            project memakai bobot terbesar 2,5, yaitu 25 poin. Sepuluh pekerjaan
+            sangat mudah bernilai 10 poin.
           </p>
         </div>
         <div className="rounded-xl border border-line p-3">
@@ -153,7 +154,11 @@ export function WorkKpiScorePanel({
           {jobs.slice(0, 40).map((job) => (
             <li key={`${job.kind}-${job.id}`} className="text-ink-muted">
               {job.kind === "meeting" ? "Notulen · " : ""}
-              {job.title} · {job.workCategory || "Tanpa kategori"} ·{" "}
+              {job.title} ·{" "}
+              {job.kind === "meeting" && !job.projectId
+                ? "Notulen tanpa project"
+                : job.workCategory || "Tanpa kategori"}{" "}
+              ·{" "}
               {difficultyLabel(resolvedDifficultyLevel(job))}
             </li>
           ))}

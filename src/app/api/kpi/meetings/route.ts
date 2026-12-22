@@ -11,8 +11,10 @@ import {
   listMeetingNotes,
   markItemDiscussedOn,
   meetingAccessByItem,
+  departmentIdsFromAttendees,
   meetingMatchesScope,
   reviseItemDiscussionDate,
+  resolveMeetingDepartmentIds,
   saveMeetingNote,
   updateMeetingItem,
   updateMeetingItemStatus,
@@ -132,14 +134,16 @@ export async function POST(req: NextRequest) {
     if (scope !== "all" && !meetingMatchesScope(access.departmentIds, scope)) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
-    const rawDepartmentIds = Array.isArray(body.departmentIds) ? body.departmentIds : [];
-    const departmentIds: string[] = Array.from(
-      new Set(rawDepartmentIds.map((id: unknown) => String(id).trim()).filter(Boolean)),
-    );
     const rawOwnerIds = Array.isArray(body.ownerStaffIds) ? body.ownerStaffIds : [];
     const ownerStaffIds: string[] = Array.from(
       new Set(rawOwnerIds.map((id: unknown) => String(id).trim()).filter(Boolean)),
     );
+    const rawDepartmentIds = Array.isArray(body.departmentIds) ? body.departmentIds : [];
+    const requestedDepartmentIds: string[] = Array.from(
+      new Set(rawDepartmentIds.map((id: unknown) => String(id).trim()).filter(Boolean)),
+    );
+    const fromOwners = departmentIdsFromAttendees(ownerStaffIds);
+    const departmentIds = fromOwners.length > 0 ? fromOwners : requestedDepartmentIds;
     const result = updateMeetingItem(itemId, {
       topic: String(body.topic || ""),
       problemDetail: String(body.problemDetail || ""),
@@ -149,6 +153,7 @@ export async function POST(req: NextRequest) {
       ownerName: String(body.ownerName || ""),
       startDate: String(body.startDate || ""),
       dueDate: String(body.dueDate || ""),
+      projectId: String(body.projectId || ""),
       status: String(body.status || ""),
     });
     if (result.error || !result.meetings) {
@@ -165,9 +170,18 @@ export async function POST(req: NextRequest) {
     : body.departmentId
       ? [String(body.departmentId)]
       : [];
-  const departmentIds: string[] = Array.from(
+  const requestedDepartmentIds: string[] = Array.from(
     new Set(rawIds.map((id: string) => id.trim()).filter(Boolean)),
   );
+  const attendeeStaffIds: string[] = Array.isArray(body.attendeeStaffIds)
+    ? Array.from(
+        new Set(
+          body.attendeeStaffIds
+            .map((id: unknown) => String(id).trim())
+            .filter(Boolean),
+        ),
+      )
+    : [];
   const scope = getEffectiveDepartmentScope(user);
   const current = body.id ? getMeetingNote(String(body.id)) : null;
   if (body.id && !current) {
@@ -180,6 +194,14 @@ export async function POST(req: NextRequest) {
   ) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
+  const departmentIds = resolveMeetingDepartmentIds({
+    attendeeStaffIds,
+    fallbackDepartmentIds: [
+      ...requestedDepartmentIds,
+      ...(current?.departmentIds ?? []),
+    ],
+    actorUserId: user.id,
+  });
   if (departmentIds.includes("*")) {
     const alreadyAll = current?.departmentIds.includes("*") ?? false;
     if (scope !== "all" && !alreadyAll) {
@@ -212,15 +234,28 @@ export async function POST(req: NextRequest) {
       }
       continue;
     }
-    const itemDeptIds: string[] = Array.isArray(item.departmentIds)
+    const itemOwnerIds: string[] = Array.isArray(item.ownerStaffIds)
       ? Array.from(
           new Set(
-            item.departmentIds
+            item.ownerStaffIds
               .map((id: unknown) => String(id).trim())
               .filter(Boolean),
           ),
         )
       : [];
+    const fromOwners = departmentIdsFromAttendees(itemOwnerIds);
+    const itemDeptIds: string[] =
+      fromOwners.length > 0
+        ? fromOwners
+        : Array.isArray(item.departmentIds)
+          ? Array.from(
+              new Set(
+                item.departmentIds
+                  .map((id: unknown) => String(id).trim())
+                  .filter(Boolean),
+              ),
+            )
+          : [];
     if (itemDeptIds.includes("*")) {
       if (scope !== "all") {
         return NextResponse.json(
@@ -249,9 +284,7 @@ export async function POST(req: NextRequest) {
       title: String(body.title || ""),
       meetingDate: String(body.meetingDate || ""),
       meetingTime: String(body.meetingTime || ""),
-      attendeeStaffIds: Array.isArray(body.attendeeStaffIds)
-        ? body.attendeeStaffIds.map((id: unknown) => String(id))
-        : [],
+      attendeeStaffIds,
       externalAttendees: String(body.externalAttendees || ""),
       summary: String(body.summary || ""),
       items: Array.isArray(body.items) ? body.items : [],

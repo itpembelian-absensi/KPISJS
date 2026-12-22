@@ -3,6 +3,7 @@ import {
   isActivityPending,
   type WorkReportRow,
 } from "./work-report";
+import { isProjectNature } from "./work-kpi";
 import type {
   Department,
   KpiActivity,
@@ -129,6 +130,23 @@ function byActivitySchedule(a: KpiActivity, b: KpiActivity) {
   return (a.startTime || "99:99").localeCompare(b.startTime || "99:99");
 }
 
+const ACTIVITY_NATURE_GROUPS: Array<{
+  id: string;
+  label: string;
+  match: (activity: KpiActivity) => boolean;
+}> = [
+  {
+    id: "project",
+    label: "Proyek",
+    match: (activity) => isProjectNature(activity),
+  },
+  {
+    id: "non-project",
+    label: "Non proyek",
+    match: (activity) => !isProjectNature(activity),
+  },
+];
+
 export function buildActivityReportGroups(
   activities: KpiActivity[],
   departments: Department[],
@@ -137,27 +155,31 @@ export function buildActivityReportGroups(
   functions: KpiFunction[],
 ): ActivityReportGroup[] {
   if (activities.length === 0) {
-    return [{ id: "berjalan", label: "Berjalan", rows: [] }];
+    return [{ id: "non-project-berjalan", label: "Non proyek · Berjalan", rows: [] }];
   }
-  return ACTIVITY_STATUS_GROUPS.flatMap((group) => {
-    const matched = activities
-      .filter((activity) => group.match(activity.status))
-      .sort(byActivitySchedule);
-    if (matched.length === 0) return [];
-    return [
-      {
-        id: group.id,
-        label: group.label,
-        rows: buildActivityRows(
-          matched,
-          departments,
-          staff,
-          projects,
-          functions,
-        ),
-      },
-    ];
-  });
+  return ACTIVITY_NATURE_GROUPS.flatMap((nature) =>
+    ACTIVITY_STATUS_GROUPS.flatMap((group) => {
+      const matched = activities
+        .filter(
+          (activity) => nature.match(activity) && group.match(activity.status),
+        )
+        .sort(byActivitySchedule);
+      if (matched.length === 0) return [];
+      return [
+        {
+          id: `${nature.id}-${group.id}`,
+          label: `${nature.label} · ${group.label}`,
+          rows: buildActivityRows(
+            matched,
+            departments,
+            staff,
+            projects,
+            functions,
+          ),
+        },
+      ];
+    }),
+  );
 }
 
 export function activityReportSheetRows(

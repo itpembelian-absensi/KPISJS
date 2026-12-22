@@ -9,10 +9,15 @@ import {
 import type { SessionUser } from "@/lib/types";
 import { getDepartment, getUserBySessionToken, listStaff } from "@/lib/store";
 import { findEntityByName } from "@/lib/entity-ops";
-import { activityCompanyName } from "@/lib/work-report";
+import {
+  activityCompanyName,
+  activityRemarkText,
+  composeActivityDescription,
+} from "@/lib/work-report";
 import {
   deleteKpiActivity,
   getKpiActivity,
+  getKpiProject,
   listKpiActivities,
   parseCollaboratorStaffIds,
   resolveAssignedStaffId,
@@ -22,11 +27,12 @@ import { syncActivityScoreActuals } from "@/lib/kpi-indicator-actuals-ops";
 import { listKpiScoreIndicators } from "@/lib/kpi-score-ops";
 import { activityReportDate, parseActivityExportDate } from "@/lib/activity-report";
 import {
-  PROJECT_DIFFICULTY_LEVEL,
+  NON_PROJECT_WORK_CATEGORY,
   PROJECT_WORK_CATEGORY,
+  assessmentForNonProject,
   assessmentFromPriority,
-  difficultyLocked,
-  validateWorkAssessment,
+  assessmentFromProject,
+  normalizeWorkCategory,
 } from "@/lib/work-kpi";
 import type { KpiActivityFrequency, KpiActivityStatus } from "@/lib/types";
 
@@ -205,20 +211,8 @@ export async function POST(req: NextRequest) {
     const departmentId = String(body.departmentId);
     const denied = assertDeptAccess(gate.user, departmentId);
     if (denied) return denied;
-    const scoreIndicatorId = String(body.scoreIndicatorId || "").trim();
+    let scoreIndicatorId = String(body.scoreIndicatorId || "").trim();
     let kpiFunctionId = body.kpiFunctionId ? String(body.kpiFunctionId) : null;
-    if (scoreIndicatorId) {
-      const indicator = listKpiScoreIndicators(departmentId).find(
-        (item) => item.id === scoreIndicatorId && item.active,
-      );
-      if (!indicator) {
-        return NextResponse.json(
-          { error: "Aturan skor tidak ditemukan di departemen ini" },
-          { status: 400 },
-        );
-      }
-      kpiFunctionId = indicator.kpiFunctionId;
-    }
     const previous = body.id ? getKpiActivity(String(body.id)) : null;
     const assigned = resolveAssignedStaffId({
       role: gate.user.role,
@@ -233,20 +227,61 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: assigned.error }, { status: 400 });
     }
     const assigneeStaffId = assigned.staffId;
-    const collaboratorResult = normalizeCollaborators(
-      body.collaboratorStaffIds,
-      departmentId,
-      assigneeStaffId,
-      previous?.collaboratorStaffIds,
+    let description = String(body.description || "");
+    const department = getDepartment(departmentId);
+    const status = (body.status || "in_progress") as KpiActivityStatus;
+    const daily = body.detail ?? undefined;
+    const activityDate =
+      body.activityDate != null
+        ? String(body.activityDate)
+        : previous?.activityDate || "";
+    const requestedCategory = normalizeWorkCategory(
+      body.workCategory != null
+        ? String(body.workCategory)
+        : previous?.workCategory ||
+            (body.projectId || previous?.projectId
+              ? PROJECT_WORK_CATEGORY
+              : daily
+                ? NON_PROJECT_WORK_CATEGORY
+                : ""),
     );
-    if ("error" in collaboratorResult) {
+    if (!daily && !requestedCategory) {
       return NextResponse.json(
-        { error: collaboratorResult.error },
+        { error: "Pilih Proyek atau Non proyek" },
         { status: 400 },
       );
     }
-    const description = String(body.description || "");
-    const department = getDepartment(departmentId);
+    const workCategory = requestedCategory || NON_PROJECT_WORK_CATEGORY;
+    let projectId =
+      workCategory === PROJECT_WORK_CATEGORY
+        ? String(body.projectId || previous?.projectId || "").trim() || null
+        : null;
+    if (!daily && workCategory === PROJECT_WORK_CATEGORY && !projectId) {
+      return NextResponse.json(
+        { error: "Project wajib dipilih jika kategori Proyek" },
+        { status: 400 },
+      );
+    }
+    const linkedProject = projectId ? getKpiProject(projectId) : null;
+    if (projectId && (!linkedProject || linkedProject.departmentId !== departmentId)) {
+      return NextResponse.json(
+        { error: "Project tidak ditemukan di departemen ini" },
+        { status: 400 },
+      );
+    }
+    if (workCategory === PROJECT_WORK_CATEGORY && !linkedProject) {
+      projectId = null;
+    }
+    if (linkedProject) {
+      scoreIndicatorId = String(linkedProject.scoreIndicatorId || "").trim();
+      kpiFunctionId = linkedProject.kpiFunctionId;
+      if (department?.code === "IT") {
+        description = composeActivityDescription(
+          activityCompanyName(linkedProject.description),
+          activityRemarkText(description),
+        );
+      }
+    }
     if (department?.code === "IT") {
       const company = activityCompanyName(description);
       const previousCompany = previous
@@ -262,70 +297,58 @@ export async function POST(req: NextRequest) {
         }
       }
     }
-    const status = (body.status || "in_progress") as KpiActivityStatus;
-    const daily = body.detail ?? undefined;
-    const importedDefaults = daily
-      ? assessmentFromPriority({
-          priority: body.priority != null ? String(body.priority) : previous?.priority,
-          dueDate:
-            body.dueDate != null
-              ? String(body.dueDate)
-              : previous?.dueDate || String(body.activityDate || ""),
-          completedDate:
-            body.completedDate != null
-              ? String(body.completedDate)
-              : previous?.completedDate || String(body.activityDate || ""),
-          status,
-        })
-      : null;
-    const workCategory =
-      body.workCategory != null
-        ? String(body.workCategory)
-        : previous?.workCategory || importedDefaults?.workCategory || "";
-    const difficultyLevel =
-      workCategory === PROJECT_WORK_CATEGORY
-        ? PROJECT_DIFFICULTY_LEVEL
-        : previous && difficultyLocked(previous.status, previous.difficultyLevel)
-          ? previous.difficultyLevel
-          : body.difficultyLevel != null
-            ? String(body.difficultyLevel)
-            : previous?.difficultyLevel || importedDefaults?.difficultyLevel || "";
-    const dueDate =
-      body.dueDate != null
-        ? String(body.dueDate)
-        : previous?.dueDate || importedDefaults?.dueDate || "";
-    const completedDate =
-      body.completedDate != null
-        ? String(body.completedDate)
-        : previous?.completedDate || importedDefaults?.completedDate || "";
-    const delayCause =
-      body.delayCause != null
-        ? String(body.delayCause)
-        : previous?.delayCause || "";
-    const qualityScore =
-      body.qualityScore === undefined
-        ? previous?.qualityScore
-        : body.qualityScore == null || body.qualityScore === ""
-          ? null
-          : Number(body.qualityScore);
-    if (!daily) {
-      const assessmentError = validateWorkAssessment({
-        workCategory,
-        difficultyLevel,
-        dueDate,
-        completedDate,
-        delayCause,
-        status,
-      });
-      if (assessmentError) {
-        return NextResponse.json({ error: assessmentError }, { status: 400 });
+    if (scoreIndicatorId) {
+      const indicator = listKpiScoreIndicators(departmentId).find(
+        (item) => item.id === scoreIndicatorId && item.active,
+      );
+      if (!indicator) {
+        return NextResponse.json(
+          { error: "Aturan skor tidak ditemukan di departemen ini" },
+          { status: 400 },
+        );
       }
+      kpiFunctionId = indicator.kpiFunctionId;
     }
+    const collaboratorResult = normalizeCollaborators(
+      linkedProject
+        ? linkedProject.collaboratorStaffIds
+        : body.collaboratorStaffIds,
+      departmentId,
+      assigneeStaffId,
+      previous?.collaboratorStaffIds,
+    );
+    if ("error" in collaboratorResult) {
+      return NextResponse.json(
+        { error: collaboratorResult.error },
+        { status: 400 },
+      );
+    }
+    const assessment = linkedProject
+      ? assessmentFromProject(linkedProject)
+      : daily
+        ? assessmentFromPriority({
+            priority:
+              body.priority != null ? String(body.priority) : previous?.priority,
+            dueDate: previous?.dueDate || activityDate,
+            completedDate: previous?.completedDate || activityDate,
+            status,
+          })
+        : assessmentForNonProject({
+            activityDate,
+            completedDate: previous?.completedDate,
+            status,
+            priority:
+              body.priority != null ? String(body.priority) : previous?.priority,
+            difficultyLevel: previous?.difficultyLevel,
+            dueDate: previous?.dueDate,
+            delayCause: previous?.delayCause,
+            qualityScore: previous?.qualityScore,
+          });
     const result = upsertKpiActivity({
       id: body.id,
       title: String(body.title),
       departmentId,
-      projectId: body.projectId || null,
+      projectId,
       kpiFunctionId,
       scoreIndicatorId: scoreIndicatorId || null,
       description,
@@ -338,12 +361,12 @@ export async function POST(req: NextRequest) {
       endTime: body.endTime != null ? String(body.endTime) : previous?.endTime,
       priority: body.priority != null ? String(body.priority) : previous?.priority,
       unit: body.unit != null ? String(body.unit) : previous?.unit,
-      workCategory,
-      difficultyLevel,
-      dueDate,
-      completedDate,
-      delayCause,
-      qualityScore,
+      workCategory: assessment.workCategory,
+      difficultyLevel: assessment.difficultyLevel,
+      dueDate: assessment.dueDate,
+      completedDate: assessment.completedDate,
+      delayCause: assessment.delayCause,
+      qualityScore: assessment.qualityScore,
       detail: daily,
     });
     if ("error" in result) {

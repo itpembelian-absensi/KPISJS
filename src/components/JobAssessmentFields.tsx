@@ -8,6 +8,7 @@ import {
   PROJECT_WORK_CATEGORY,
   WORK_CATEGORIES,
   difficultyLocked,
+  normalizeWorkCategory,
 } from "@/lib/work-kpi";
 
 export function JobAssessmentFields({
@@ -34,11 +35,12 @@ export function JobAssessmentFields({
   /** Project selalu kategori Proyek dan bobot terbesar. */
   forceProject?: boolean;
 }) {
-  const [category, setCategory] = useState(
-    forceProject ? PROJECT_WORK_CATEGORY : (workCategory ?? ""),
-  );
+  const initialCategory = forceProject
+    ? PROJECT_WORK_CATEGORY
+    : normalizeWorkCategory(workCategory);
+  const [category, setCategory] = useState(initialCategory);
   const [level, setLevel] = useState(
-    forceProject || workCategory === PROJECT_WORK_CATEGORY
+    forceProject || initialCategory === PROJECT_WORK_CATEGORY
       ? PROJECT_DIFFICULTY_LEVEL
       : (difficultyLevel ?? ""),
   );

@@ -261,6 +261,25 @@ export function ActivityDetailClient({
   const router = useRouter();
   const reportDate = activity.detail?.tanggal?.trim() || "";
   const shownDate = activity.detail ? reportDate : activity.activityDate;
+  const linkedProject = Boolean(project);
+  const workCategory = linkedProject
+    ? "Proyek"
+    : activity.workCategory;
+  const difficultyLevel = linkedProject
+    ? project?.difficultyLevel || activity.difficultyLevel
+    : activity.difficultyLevel;
+  const dueDate = linkedProject
+    ? project?.endDate || activity.dueDate
+    : activity.dueDate;
+  const completedDate = linkedProject
+    ? project?.completedDate || activity.completedDate
+    : activity.completedDate;
+  const delayCause = linkedProject
+    ? project?.delayCause || activity.delayCause
+    : activity.delayCause;
+  const qualityScore = linkedProject
+    ? (project?.qualityScore ?? activity.qualityScore)
+    : activity.qualityScore;
 
   function closeView() {
     if (window.history.length > 1) router.back();
@@ -325,7 +344,7 @@ export function ActivityDetailClient({
           ) : null}
           <div>
             <dt className="text-xs text-ink-muted">Kategori</dt>
-            <dd className="mt-0.5 font-medium">{activity.workCategory || "—"}</dd>
+            <dd className="mt-0.5 font-medium">{workCategory || "—"}</dd>
           </div>
           <div>
             <dt className="text-xs text-ink-muted">Tingkat kesulitan</dt>
@@ -333,8 +352,8 @@ export function ActivityDetailClient({
               {difficultyLabel(
                 resolvedDifficultyLevel({
                   kind: "activity",
-                  workCategory: activity.workCategory,
-                  difficultyLevel: activity.difficultyLevel,
+                  workCategory,
+                  difficultyLevel,
                 }),
               )}
             </dd>
@@ -342,31 +361,31 @@ export function ActivityDetailClient({
           <div>
             <dt className="text-xs text-ink-muted">Target selesai</dt>
             <dd className="mt-0.5 font-medium">
-              {activity.dueDate
-                ? new Date(activity.dueDate).toLocaleDateString("id-ID")
+              {dueDate
+                ? new Date(dueDate).toLocaleDateString("id-ID")
                 : "—"}
             </dd>
           </div>
           <div>
             <dt className="text-xs text-ink-muted">Selesai aktual</dt>
             <dd className="mt-0.5 font-medium">
-              {activity.completedDate
-                ? new Date(activity.completedDate).toLocaleDateString("id-ID")
+              {completedDate
+                ? new Date(completedDate).toLocaleDateString("id-ID")
                 : "—"}
             </dd>
           </div>
-          {activity.delayCause ? (
+          {delayCause ? (
             <div>
               <dt className="text-xs text-ink-muted">Penyebab keterlambatan</dt>
               <dd className="mt-0.5 font-medium">
-                {delayCauseLabel(activity.delayCause)}
+                {delayCauseLabel(delayCause)}
               </dd>
             </div>
           ) : null}
-          {activity.qualityScore != null ? (
+          {qualityScore != null ? (
             <div>
               <dt className="text-xs text-ink-muted">Kualitas hasil</dt>
-              <dd className="mt-0.5 font-medium">{activity.qualityScore}</dd>
+              <dd className="mt-0.5 font-medium">{qualityScore}</dd>
             </div>
           ) : null}
           <div>

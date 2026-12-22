@@ -568,6 +568,11 @@ function createSchema(db: Database.Database) {
         "ALTER TABLE meeting_items ADD COLUMN department_ids_json TEXT NOT NULL DEFAULT '[]'",
       );
     }
+    if (!itemNames.has("project_id")) {
+      db.exec(
+        "ALTER TABLE meeting_items ADD COLUMN project_id TEXT NOT NULL DEFAULT ''",
+      );
+    }
     const legacyOwners = db
       .prepare(
         `SELECT id, owner_staff_id FROM meeting_items
@@ -771,6 +776,9 @@ function createSchema(db: Database.Database) {
       "ALTER TABLE kpi_projects ADD COLUMN collaborator_staff_ids_json TEXT NOT NULL DEFAULT '[]'",
     );
   }
+  if (!projectNames.has("score_indicator_id")) {
+    db.exec("ALTER TABLE kpi_projects ADD COLUMN score_indicator_id TEXT");
+  }
   const projectTiming: Array<[string, string]> = [
     ["start_time", "TEXT NOT NULL DEFAULT ''"],
     ["end_time", "TEXT NOT NULL DEFAULT ''"],
@@ -787,6 +795,19 @@ function createSchema(db: Database.Database) {
       db.exec(`ALTER TABLE kpi_projects ADD COLUMN ${column} ${definition}`);
     }
   }
+
+  // Kategori lama dipetakan ke Non proyek; Proyek tetap Proyek.
+  db.exec(`
+    UPDATE kpi_activities
+    SET work_category = 'Non proyek'
+    WHERE work_category != ''
+      AND work_category != 'Proyek'
+      AND work_category != 'Non proyek';
+    UPDATE kpi_projects
+    SET work_category = 'Proyek'
+    WHERE work_category != ''
+      AND work_category != 'Proyek';
+  `);
 
   const deptCols = db
     .prepare("PRAGMA table_info(departments)")

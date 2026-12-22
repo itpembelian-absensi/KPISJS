@@ -1,13 +1,13 @@
 "use client";
 
-import { FormEvent, Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ActivityPhotoSlider } from "@/components/ActivityPhotoSlider";
 import { ActivityDocumentList } from "@/components/ActivityDocumentList";
 import { ActivityExportBar } from "@/components/ActivityExportBar";
 import { DailyReportForm } from "@/components/DailyReportForm";
-import { JobAssessmentFields } from "@/components/JobAssessmentFields";
+import { ActivityNatureFields } from "@/components/ActivityNatureFields";
 import { JobListTimingFields } from "@/components/JobListTimingFields";
 import { WorkKpiScorePanel } from "@/components/WorkKpiScorePanel";
 import { reportTitle, summarizeDailyReport } from "@/lib/daily-report";
@@ -60,6 +60,7 @@ import {
   PROJECT_DIFFICULTY_LEVEL,
   PROJECT_WORK_CATEGORY,
   difficultyLabel,
+  isProjectNature,
   meetingItemCompletedDate,
   meetingItemWorkStatus,
   resolvedDifficultyLevel,
@@ -277,6 +278,13 @@ function companyOptions(entities: MasterEntity[], current: string) {
 }
 
 function printReportGroups(items: KpiActivity[]) {
+  const natures: Array<{
+    label: string;
+    match: (item: KpiActivity) => boolean;
+  }> = [
+    { label: "Proyek", match: (item) => isProjectNature(item) },
+    { label: "Non proyek", match: (item) => !isProjectNature(item) },
+  ];
   const buckets: Array<{
     label: string;
     match: (status: KpiActivity["status"]) => boolean;
@@ -288,12 +296,23 @@ function printReportGroups(items: KpiActivity[]) {
     { label: "Selesai", match: (status) => status === "done" },
     { label: "Batal", match: (status) => status === "cancelled" },
   ];
-  return buckets
-    .map((bucket) => ({
-      label: bucket.label,
-      items: items.filter((item) => bucket.match(item.status)),
-    }))
-    .filter((group) => group.items.length > 0);
+  return natures.flatMap((nature) =>
+    buckets
+      .map((bucket) => ({
+        label: `${nature.label} · ${bucket.label}`,
+        items: items
+          .filter(
+            (item) => nature.match(item) && bucket.match(item.status),
+          )
+          .sort((a, b) => {
+            const dateA = a.activityDate || a.createdAt.slice(0, 10);
+            const dateB = b.activityDate || b.createdAt.slice(0, 10);
+            if (dateA !== dateB) return dateA.localeCompare(dateB);
+            return (a.startTime || "99:99").localeCompare(b.startTime || "99:99");
+          }),
+      }))
+      .filter((group) => group.items.length > 0),
+  );
 }
 
 function printProjectGroups(items: KpiProject[]) {
@@ -431,6 +450,11 @@ function EmployeeNameField({
   );
 }
 
+function sameStaffIds(left: string[], right: string[]) {
+  if (left.length !== right.length) return false;
+  return left.every((id, index) => id === right[index]);
+}
+
 function CollaboratorPicker({
   staff,
   departments,
@@ -441,6 +465,7 @@ function CollaboratorPicker({
   onPageChange,
   onToggle,
   hint = "Jika ada kerjasama, kegiatan ini juga dihitung ke KPI karyawan yang dipilih. Bisa lebih dari 1 orang.",
+  locked = false,
 }: {
   staff: StaffMember[];
   departments: Department[];
@@ -451,6 +476,7 @@ function CollaboratorPicker({
   onPageChange: (page: number) => void;
   onToggle: (staffId: string, checked: boolean) => void;
   hint?: string;
+  locked?: boolean;
 }) {
   const totalPages = Math.max(1, Math.ceil(staff.length / COLLABORATOR_PAGE_SIZE));
   const currentPage = Math.min(Math.max(1, page), totalPages);
@@ -492,6 +518,7 @@ function CollaboratorPicker({
                 <input
                   type="checkbox"
                   checked={selectedIds.includes(person.id)}
+                  disabled={locked}
                   onChange={(e) => onToggle(person.id, e.target.checked)}
                 />
                 <span>
@@ -705,9 +732,13 @@ export function DepartmentKpiWorkspace({
     "daily" | "pending"
   >("daily");
   const [scoreIndicatorId, setScoreIndicatorId] = useState("");
+  const [projectScoreIndicatorId, setProjectScoreIndicatorId] = useState("");
+  const [projectDepartmentId, setProjectDepartmentId] = useState(deptId);
   const [collaboratorStaffIds, setCollaboratorStaffIds] = useState<string[]>(
     [],
   );
+  const [activityProjectId, setActivityProjectId] = useState("");
+  const [activityCompany, setActivityCompany] = useState("");
   const [collaboratorQuery, setCollaboratorQuery] = useState("");
   const [collaboratorPage, setCollaboratorPage] = useState(1);
   const [activityListPage, setActivityListPage] = useState(1);
@@ -718,7 +749,9 @@ export function DepartmentKpiWorkspace({
   const canPickEmployeeName = sessionUser?.role === "admin";
   const [activityOwnerPick, setActivityOwnerPick] = useState("");
   const [projectOwnerPick, setProjectOwnerPick] = useState("");
-  const [scoreRuleOpen, setScoreRuleOpen] = useState(false);
+  const [scoreRuleOpen, setScoreRuleOpen] = useState<"activity" | "project" | null>(
+    null,
+  );
   const [scoreRuleQuery, setScoreRuleQuery] = useState("");
   /** null = tertutup. functionId kosong = semua fungsi departemen ini. */
   const [ruleView, setRuleView] = useState<{ functionId: string | null } | null>(
@@ -794,19 +827,71 @@ export function DepartmentKpiWorkspace({
         ? "pending"
         : "daily",
     );
-    setScoreIndicatorId(editingActivity?.scoreIndicatorId ?? "");
-    setCollaboratorStaffIds(editingActivity?.collaboratorStaffIds ?? []);
+    setActivityProjectId(editingActivity?.projectId ?? "");
+    const linkedProject = editingActivity?.projectId
+      ? projects.find((project) => project.id === editingActivity.projectId)
+      : null;
+    setScoreIndicatorId(
+      linkedProject
+        ? (linkedProject.scoreIndicatorId ?? "")
+        : (editingActivity?.scoreIndicatorId ?? ""),
+    );
+    setCollaboratorStaffIds(
+      linkedProject
+        ? (linkedProject.collaboratorStaffIds ?? [])
+        : (editingActivity?.collaboratorStaffIds ?? []),
+    );
+    setActivityCompany(
+      linkedProject
+        ? activityCompanyName(linkedProject.description)
+        : activityCompanyName(editingActivity?.description ?? ""),
+    );
     setCollaboratorQuery("");
     setCollaboratorPage(1);
-    setScoreRuleOpen(false);
+    setScoreRuleOpen(null);
     setScoreRuleQuery("");
     setRuleView(null);
-  }, [deptId, editingActivity]);
+  }, [deptId, editingActivity, projects]);
+
+  const applyActivityProject = useCallback(
+    (nextProjectId: string) => {
+      setActivityProjectId(nextProjectId);
+      if (!nextProjectId) {
+        const fallback = editingActivity?.projectId
+          ? []
+          : (editingActivity?.collaboratorStaffIds ?? []);
+        setCollaboratorStaffIds((prev) =>
+          sameStaffIds(prev, fallback) ? prev : fallback,
+        );
+        setScoreIndicatorId(
+          editingActivity?.projectId
+            ? ""
+            : (editingActivity?.scoreIndicatorId ?? ""),
+        );
+        setActivityCompany(
+          editingActivity?.projectId
+            ? ""
+            : activityCompanyName(editingActivity?.description ?? ""),
+        );
+        return;
+      }
+      const project = projects.find((item) => item.id === nextProjectId);
+      const next = project?.collaboratorStaffIds ?? [];
+      setCollaboratorStaffIds((prev) =>
+        sameStaffIds(prev, next) ? prev : [...next],
+      );
+      setScoreIndicatorId(project?.scoreIndicatorId ?? "");
+      setActivityCompany(activityCompanyName(project?.description ?? ""));
+    },
+    [editingActivity, projects],
+  );
 
   useEffect(() => {
     setProjectCollaboratorStaffIds(editingProject?.collaboratorStaffIds ?? []);
     setProjectCollaboratorQuery("");
     setProjectCollaboratorPage(1);
+    setProjectDepartmentId(editingProject?.departmentId || deptId);
+    setProjectScoreIndicatorId(editingProject?.scoreIndicatorId ?? "");
   }, [deptId, editingProject]);
 
   const functions = useMemo(
@@ -921,6 +1006,8 @@ export function DepartmentKpiWorkspace({
   function closeActivityForm() {
     setEditingActivity(null);
     setScoreIndicatorId("");
+    setActivityProjectId("");
+    setActivityCompany("");
     setCollaboratorStaffIds([]);
     setCollaboratorQuery("");
     setCollaboratorPage(1);
@@ -1163,9 +1250,13 @@ export function DepartmentKpiWorkspace({
   }
 
   function scoreRuleLabel(id: string) {
-    const indicator = deptIndicators.find((item) => item.id === id);
+    const indicator =
+      scoreIndicators.find((item) => item.id === id) ??
+      deptIndicators.find((item) => item.id === id);
     if (!indicator) return "Aturan skor";
-    const fn = functions.find((item) => item.id === indicator.kpiFunctionId);
+    const fn =
+      initialFunctions.find((item) => item.id === indicator.kpiFunctionId) ??
+      functions.find((item) => item.id === indicator.kpiFunctionId);
     const code = indicator.config.code ? `${indicator.config.code} · ` : "";
     return `${fn?.name ?? "Fungsi"} — ${code}${indicator.name}`;
   }
@@ -1192,6 +1283,42 @@ export function DepartmentKpiWorkspace({
         .includes(query);
     },
   );
+  const projectFunctions = initialFunctions
+    .filter((item) => item.departmentId === projectDepartmentId && item.active)
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+  const projectScoreRuleChoices = uniqueDepartmentScoreRules(
+    scoreIndicators.filter(
+      (indicator) =>
+        indicator.departmentId === projectDepartmentId &&
+        indicator.active &&
+        projectFunctions.some((fn) => fn.id === indicator.kpiFunctionId),
+    ),
+  )
+    .sort((a, b) => {
+      const left = projectFunctions.find((item) => item.id === a.kpiFunctionId);
+      const right = projectFunctions.find((item) => item.id === b.kpiFunctionId);
+      return (
+        (left?.sortOrder ?? 0) - (right?.sortOrder ?? 0) ||
+        a.sortOrder - b.sortOrder ||
+        a.name.localeCompare(b.name, "id")
+      );
+    })
+    .filter((indicator) => {
+      const query = scoreRuleQuery.trim().toLowerCase();
+      if (!query) return true;
+      const fn = projectFunctions.find((item) => item.id === indicator.kpiFunctionId);
+      return `${indicator.name} ${indicator.config.code ?? ""} ${fn?.name ?? ""}`
+        .toLowerCase()
+        .includes(query);
+    });
+  const activeScoreRuleChoices =
+    scoreRuleOpen === "project" ? projectScoreRuleChoices : scoreRuleChoices;
+  const activeScoreRuleId =
+    scoreRuleOpen === "project" ? projectScoreIndicatorId : scoreIndicatorId;
+  const activeScoreRuleDept =
+    scoreRuleOpen === "project"
+      ? departments.find((item) => item.id === projectDepartmentId)
+      : departments.find((item) => item.id === deptId);
 
   /** Skor: indikator → penilaian manual → absensi / kegiatan */
   const autoScores = useMemo(() => {
@@ -1900,12 +2027,29 @@ export function DepartmentKpiWorkspace({
         title: activity.title,
         kind: "activity" as const,
         status: activity.status,
-        workCategory: activity.workCategory,
-        difficultyLevel: activity.difficultyLevel,
-        dueDate: activity.dueDate || null,
-        completedDate: activity.completedDate || null,
-        delayCause: activity.delayCause,
-        qualityScore: activity.qualityScore,
+        ...(activity.projectId
+          ? (() => {
+              const linked = projects.find((project) => project.id === activity.projectId);
+              return {
+                workCategory: PROJECT_WORK_CATEGORY,
+                difficultyLevel: linked?.difficultyLevel || PROJECT_DIFFICULTY_LEVEL,
+                projectId: activity.projectId,
+                dueDate: linked?.endDate || activity.dueDate || null,
+                completedDate:
+                  linked?.completedDate || activity.completedDate || null,
+                delayCause: linked?.delayCause || activity.delayCause,
+                qualityScore:
+                  linked?.qualityScore ?? activity.qualityScore,
+              };
+            })()
+          : {
+              workCategory: activity.workCategory,
+              difficultyLevel: activity.difficultyLevel,
+              dueDate: activity.dueDate || null,
+              completedDate: activity.completedDate || null,
+              delayCause: activity.delayCause,
+              qualityScore: activity.qualityScore,
+            }),
       }));
 
     const linkedProjectIds = new Set(
@@ -1952,10 +2096,17 @@ export function DepartmentKpiWorkspace({
         meetingItems.set(item.id, item);
       }
     }
+    const scoredProjectIds = new Set([
+      ...activityJobs
+        .map((job) => activities.find((activity) => activity.id === job.id)?.projectId)
+        .filter((id): id is string => Boolean(id)),
+      ...projectJobs.map((job) => job.id),
+    ]);
     const meetingJobs: WorkKpiJob[] = [...meetingItems.values()]
       .filter((item) => {
         const owners = item.ownerStaffIds ?? [];
         if (!owners.some((id) => staffIds.has(id))) return false;
+        if (item.projectId && scoredProjectIds.has(item.projectId)) return false;
         if (scoreStaffId === "all") {
           const itemDepts = item.departmentIds ?? [];
           const inDept =
@@ -1966,18 +2117,22 @@ export function DepartmentKpiWorkspace({
         }
         return inPeriod(item.dueDate || item.startDate, item.createdAt);
       })
-      .map((item) => ({
-        id: item.id,
-        title: item.topic,
-        kind: "meeting" as const,
-        status: meetingItemWorkStatus(item.status),
-        workCategory: PROJECT_WORK_CATEGORY,
-        difficultyLevel: PROJECT_DIFFICULTY_LEVEL,
-        dueDate: item.dueDate || null,
-        completedDate: meetingItemCompletedDate(item) || null,
-        delayCause: "",
-        qualityScore: null,
-      }));
+      .map((item) => {
+        const linked = Boolean(item.projectId);
+        return {
+          id: item.id,
+          title: item.topic,
+          kind: "meeting" as const,
+          status: meetingItemWorkStatus(item.status),
+          workCategory: linked ? PROJECT_WORK_CATEGORY : "",
+          difficultyLevel: linked ? PROJECT_DIFFICULTY_LEVEL : "",
+          projectId: item.projectId || null,
+          dueDate: item.dueDate || null,
+          completedDate: meetingItemCompletedDate(item) || null,
+          delayCause: "",
+          qualityScore: null,
+        };
+      });
 
     return [...activityJobs, ...projectJobs, ...meetingJobs];
   }, [
@@ -2263,13 +2418,20 @@ export function DepartmentKpiWorkspace({
       member.departmentId !== deptId &&
       !adminStaffSet.has(member.id),
   );
-  const visibleOtherDeptStaff = otherDeptStaff.filter((member) => {
-    const query = collaboratorQuery.trim().toLowerCase();
-    if (!query) return true;
-    const dept = allDepartments.find((item) => item.id === member.departmentId);
-    const hay = `${member.name} ${member.employeeCode} ${dept?.code ?? ""} ${dept?.name ?? ""}`.toLowerCase();
-    return hay.includes(query);
-  });
+  const visibleOtherDeptStaff = otherDeptStaff
+    .filter((member) => {
+      const query = collaboratorQuery.trim().toLowerCase();
+      if (!query) return true;
+      const dept = allDepartments.find((item) => item.id === member.departmentId);
+      const hay = `${member.name} ${member.employeeCode} ${dept?.code ?? ""} ${dept?.name ?? ""}`.toLowerCase();
+      return hay.includes(query);
+    })
+    .sort((left, right) => {
+      if (!activityProjectId) return 0;
+      const leftSelected = collaboratorStaffIds.includes(left.id) ? 0 : 1;
+      const rightSelected = collaboratorStaffIds.includes(right.id) ? 0 : 1;
+      return leftSelected - rightSelected;
+    });
   const collaboratorTotalPages = Math.max(
     1,
     Math.ceil(visibleOtherDeptStaff.length / COLLABORATOR_PAGE_SIZE),
@@ -2361,6 +2523,28 @@ export function DepartmentKpiWorkspace({
     }
     return options;
   })();
+  const projectEmployeeOptions = (() => {
+    const options = staff.filter(
+      (member) =>
+        member.departmentId === projectDepartmentId &&
+        member.active &&
+        !adminStaffSet.has(member.id),
+    );
+    const extraIds = [sessionUser?.staffId, editingProject?.ownerStaffId, projectOwnerPick];
+    for (const id of extraIds) {
+      if (!id || options.some((member) => member.id === id)) continue;
+      const member = staff.find((item) => item.id === id);
+      if (!member) continue;
+      if (
+        member.departmentId !== projectDepartmentId &&
+        id !== editingProject?.ownerStaffId
+      ) {
+        continue;
+      }
+      options.push(member);
+    }
+    return options;
+  })();
   const deptJobListStaff =
     staff.find(
       (member) => member.departmentId === deptId && usesJobListTiming(member),
@@ -2374,6 +2558,13 @@ export function DepartmentKpiWorkspace({
           employeePickOptions.some((member) => member.id === deptJobListStaff.id)
         ? deptJobListStaff.id
         : "";
+  const defaultProjectEmployeePick =
+    sessionUser?.staffId &&
+    projectEmployeeOptions.some((member) => member.id === sessionUser.staffId)
+      ? sessionUser.staffId
+      : canPickEmployeeName
+        ? projectEmployeeOptions[0]?.id || ""
+        : "";
 
   useEffect(() => {
     setActivityOwnerPick(
@@ -2382,8 +2573,10 @@ export function DepartmentKpiWorkspace({
   }, [deptId, editingActivity, defaultEmployeePick]);
 
   useEffect(() => {
-    setProjectOwnerPick(editingProject?.ownerStaffId || defaultEmployeePick);
-  }, [deptId, editingProject, defaultEmployeePick]);
+    setProjectOwnerPick(
+      editingProject?.ownerStaffId || defaultProjectEmployeePick,
+    );
+  }, [deptId, editingProject, defaultProjectEmployeePick]);
 
   const activityTimingStaffId = canPickEmployeeName
     ? activityOwnerPick || defaultEmployeePick
@@ -2521,12 +2714,21 @@ export function DepartmentKpiWorkspace({
       body: JSON.stringify({
         id: editingProject?.id,
         title: fd.get("title"),
-        departmentId: deptId,
-        kpiFunctionId: fd.get("kpiFunctionId") || null,
-        description: fd.get("description"),
-        status: fd.get("status"),
+        departmentId: String(fd.get("departmentId") || projectDepartmentId || deptId),
+        scoreIndicatorId: projectScoreIndicatorId || null,
+        description:
+          departments.find(
+            (item) =>
+              item.id ===
+              String(fd.get("departmentId") || projectDepartmentId || deptId),
+          )?.code === "IT"
+            ? composeActivityDescription(
+                String(fd.get("company") || ""),
+                String(fd.get("description") || ""),
+              )
+            : fd.get("description"),
         ownerStaffId: canPickEmployeeName
-          ? projectOwnerPick || defaultEmployeePick || null
+          ? projectOwnerPick || defaultProjectEmployeePick || null
           : editingProject?.ownerStaffId || sessionUser?.staffId || null,
         collaboratorStaffIds: projectCollaboratorStaffIds,
         startDate: fd.get("startDate") || null,
@@ -2539,12 +2741,6 @@ export function DepartmentKpiWorkspace({
               unit: String(fd.get("unit") || ""),
             }
           : {}),
-        workCategory: String(fd.get("workCategory") || ""),
-        difficultyLevel: String(fd.get("difficultyLevel") || ""),
-        completedDate: String(fd.get("completedDate") || ""),
-        delayCause: String(fd.get("delayCause") || ""),
-        qualityScore: String(fd.get("qualityScore") || ""),
-        progressPercent: fd.get("progressPercent"),
       }),
     });
     const data = await res.json().catch(() => ({}));
@@ -2564,6 +2760,14 @@ export function DepartmentKpiWorkspace({
     setProjectCollaboratorStaffIds([]);
     setProjectCollaboratorQuery("");
     setProjectCollaboratorPage(1);
+    setProjectScoreIndicatorId("");
+    const savedDeptId = String(data.project?.departmentId || "");
+    if (savedDeptId && savedDeptId !== deptId) {
+      setDeptId(savedDeptId);
+      const next = new URLSearchParams(searchParams.toString());
+      next.set("dept", savedDeptId);
+      router.replace(`/kpi/departments?${next.toString()}`, { scroll: false });
+    }
     (e.target as HTMLFormElement).reset();
     router.refresh();
   }
@@ -2785,12 +2989,15 @@ export function DepartmentKpiWorkspace({
         id: editingActivity?.id,
         title,
         departmentId: deptId,
-        projectId: fd.get("projectId") || null,
+        projectId:
+          String(fd.get("workCategory") || "") === PROJECT_WORK_CATEGORY
+            ? fd.get("projectId") || null
+            : null,
         kpiFunctionId: fd.get("kpiFunctionId") || null,
         scoreIndicatorId: scoreIndicatorId || null,
         description: splitItReport
           ? composeActivityDescription(
-              String(fd.get("company") || ""),
+              activityCompany,
               fd.has("remark")
                 ? String(fd.get("remark") || "")
                 : activityRemarkText(editingActivity?.description ?? ""),
@@ -2812,11 +3019,6 @@ export function DepartmentKpiWorkspace({
             }
           : {}),
         workCategory: String(fd.get("workCategory") || ""),
-        difficultyLevel: String(fd.get("difficultyLevel") || ""),
-        dueDate: String(fd.get("dueDate") || ""),
-        completedDate: String(fd.get("completedDate") || ""),
-        delayCause: String(fd.get("delayCause") || ""),
-        qualityScore: String(fd.get("qualityScore") || ""),
       }),
     });
     const data = await res.json().catch(() => ({}));
@@ -2848,6 +3050,8 @@ export function DepartmentKpiWorkspace({
     closeActivityForm();
     clearPendingUploads();
     setScoreIndicatorId("");
+    setActivityProjectId("");
+    setActivityCompany("");
     setCollaboratorStaffIds([]);
     setCollaboratorQuery("");
     setCollaboratorPage(1);
@@ -3309,9 +3513,11 @@ export function DepartmentKpiWorkspace({
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-xs text-ink-muted">Fungsi KPI</dt>
+                    <dt className="text-xs text-ink-muted">Aturan skor KPI</dt>
                     <dd className="font-medium">
-                      {fnName(viewingProject.kpiFunctionId)}
+                      {viewingProject.scoreIndicatorId
+                        ? scoreRuleLabel(viewingProject.scoreIndicatorId)
+                        : "—"}
                     </dd>
                   </div>
                   <div>
@@ -3387,11 +3593,19 @@ export function DepartmentKpiWorkspace({
                     </dd>
                   </div>
                 </dl>
-                {viewingProject.description ? (
+                {activityCompanyName(viewingProject.description) ? (
+                  <div>
+                    <p className="text-xs text-ink-muted">Company</p>
+                    <p className="mt-1 text-sm font-medium">
+                      {activityCompanyName(viewingProject.description)}
+                    </p>
+                  </div>
+                ) : null}
+                {activityRemarkText(viewingProject.description) ? (
                   <div>
                     <p className="text-xs text-ink-muted">Deskripsi</p>
                     <p className="mt-1 whitespace-pre-wrap text-sm">
-                      {viewingProject.description}
+                      {activityRemarkText(viewingProject.description)}
                     </p>
                   </div>
                 ) : null}
@@ -3461,15 +3675,42 @@ export function DepartmentKpiWorkspace({
                     ? "Edit project / rencana kerja"
                     : "Tambah project / rencana kerja"}
                 </h3>
+                <label className="block text-sm">
+                  <span className="text-xs text-ink-muted">Departemen</span>
+                  <select
+                    name="departmentId"
+                    required
+                    value={projectDepartmentId}
+                    disabled={staffLimited || departments.length <= 1}
+                    onChange={(event) => {
+                      const next = event.target.value;
+                      setProjectDepartmentId(next);
+                      setProjectScoreIndicatorId("");
+                      const ownerStillValid = staff.some(
+                        (member) =>
+                          member.id === projectOwnerPick &&
+                          member.departmentId === next,
+                      );
+                      if (!ownerStillValid) setProjectOwnerPick("");
+                    }}
+                    className="mt-1 w-full rounded-xl border border-line bg-bg-elevated px-3 py-2 disabled:opacity-70"
+                  >
+                    {departments.map((department) => (
+                      <option key={department.id} value={department.id}>
+                        {department.code} — {department.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
                 <EmployeeNameField
                   canPick={canPickEmployeeName}
-                  value={projectOwnerPick || defaultEmployeePick}
+                  value={projectOwnerPick || defaultProjectEmployeePick}
                   display={
                     projectOwnerUsername
                       ? `${projectOwnerName} (${projectOwnerUsername})`
                       : projectOwnerName
                   }
-                  options={employeePickOptions}
+                  options={projectEmployeeOptions}
                   onChange={setProjectOwnerPick}
                 />
                 {showProjectTiming ? (
@@ -3480,17 +3721,6 @@ export function DepartmentKpiWorkspace({
                     unit={editingProject?.unit}
                   />
                 ) : null}
-                <JobAssessmentFields
-                  workCategory={editingProject?.workCategory}
-                  difficultyLevel={editingProject?.difficultyLevel}
-                  dueDate={editingProject?.endDate ?? ""}
-                  completedDate={editingProject?.completedDate}
-                  delayCause={editingProject?.delayCause}
-                  qualityScore={editingProject?.qualityScore}
-                  status={editingProject?.status ?? "planned"}
-                  showDueDate={false}
-                  forceProject
-                />
                 <input
                   name="title"
                   required
@@ -3498,61 +3728,93 @@ export function DepartmentKpiWorkspace({
                   placeholder="Judul project / rencana kerja"
                   className="w-full rounded-xl border border-line bg-bg-elevated px-3 py-2"
                 />
-                <select
-                  name="kpiFunctionId"
-                  defaultValue={editingProject?.kpiFunctionId ?? ""}
-                  className="w-full rounded-xl border border-line bg-bg-elevated px-3 py-2"
-                >
-                  <option value="">Fungsi KPI (opsional)</option>
-                  {functions.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.name}
-                    </option>
-                  ))}
-                </select>
+                <div className="space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setScoreRuleQuery("");
+                      setScoreRuleOpen("project");
+                    }}
+                    className="flex w-full items-center justify-between gap-3 rounded-xl border border-line bg-bg-elevated px-3 py-2 text-left text-sm hover:border-brand"
+                  >
+                    <span className="font-semibold text-ink">
+                      {projectScoreIndicatorId
+                        ? scoreRuleLabel(projectScoreIndicatorId)
+                        : "Aturan skor KPI (opsional)"}
+                    </span>
+                    <span className="shrink-0 text-xs font-medium text-brand">Pilih</span>
+                  </button>
+                  <p className="text-[11px] text-ink-muted">
+                    Pilih aturan skor KPI departemen yang dipilih.
+                  </p>
+                  {projectScoreIndicatorId ? (
+                    <button
+                      type="button"
+                      onClick={() => setProjectScoreIndicatorId("")}
+                      className="text-xs text-danger hover:underline"
+                    >
+                      Hapus pilihan aturan
+                    </button>
+                  ) : null}
+                </div>
+                {departments.find((item) => item.id === projectDepartmentId)
+                  ?.code === "IT" ? (
+                  <select
+                    name="company"
+                    defaultValue={
+                      editingProject
+                        ? activityCompanyName(editingProject.description)
+                        : ""
+                    }
+                    className="w-full rounded-xl border border-line bg-bg-elevated px-3 py-2"
+                  >
+                    <option value="">Pilih company</option>
+                    {companyOptions(
+                      entities,
+                      editingProject
+                        ? activityCompanyName(editingProject.description)
+                        : "",
+                    ).map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                ) : null}
                 <textarea
                   name="description"
                   rows={2}
-                  defaultValue={editingProject?.description ?? ""}
+                  defaultValue={
+                    editingProject
+                      ? departments.find((item) => item.id === projectDepartmentId)
+                          ?.code === "IT"
+                        ? activityRemarkText(editingProject.description)
+                        : editingProject.description
+                      : ""
+                  }
                   placeholder="Deskripsi"
                   className="w-full rounded-xl border border-line bg-bg-elevated px-3 py-2"
                 />
                 <div className="grid grid-cols-2 gap-2">
-                  <select
-                    name="status"
-                    defaultValue={editingProject?.status ?? "planned"}
-                    className="rounded-xl border border-line bg-bg-elevated px-3 py-2"
-                  >
-                    {Object.entries(PROJECT_STATUS).map(([k, v]) => (
-                      <option key={k} value={k}>
-                        {v}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    name="progressPercent"
-                    type="number"
-                    min={0}
-                    max={100}
-                    defaultValue={editingProject?.progressPercent ?? 0}
-                    placeholder="Progress %"
-                    className="rounded-xl border border-line bg-bg-elevated px-3 py-2"
-                  />
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    name="startDate"
-                    type="date"
-                    defaultValue={editingProject?.startDate ?? ""}
-                    className="rounded-xl border border-line bg-bg-elevated px-3 py-2"
-                  />
-                  <input
-                    name="endDate"
-                    type="date"
-                    required
-                    defaultValue={editingProject?.endDate ?? ""}
-                    className="rounded-xl border border-line bg-bg-elevated px-3 py-2"
-                  />
+                  <label className="text-sm">
+                    <span className="text-xs text-ink-muted">Tanggal mulai</span>
+                    <input
+                      name="startDate"
+                      type="date"
+                      defaultValue={editingProject?.startDate ?? ""}
+                      className="mt-1 w-full rounded-xl border border-line bg-bg-elevated px-3 py-2"
+                    />
+                  </label>
+                  <label className="text-sm">
+                    <span className="text-xs text-ink-muted">Target selesai</span>
+                    <input
+                      name="endDate"
+                      type="date"
+                      required
+                      defaultValue={editingProject?.endDate ?? ""}
+                      className="mt-1 w-full rounded-xl border border-line bg-bg-elevated px-3 py-2"
+                    />
+                  </label>
                 </div>
                 <CollaboratorPicker
                   staff={visibleProjectOtherDeptStaff}
@@ -3702,7 +3964,9 @@ export function DepartmentKpiWorkspace({
                           <p className="font-medium hover:underline">{p.title}</p>
                           <p className="mt-1 text-xs text-ink-muted">
                             {PROJECT_STATUS[p.status]} · {p.progressPercent}% ·{" "}
-                            {fnName(p.kpiFunctionId)}
+                            {p.scoreIndicatorId
+                              ? scoreRuleLabel(p.scoreIndicatorId)
+                              : fnName(p.kpiFunctionId)}
                             {formatTimeRange(p.startTime, p.endTime)
                               ? ` · ${formatTimeRange(p.startTime, p.endTime)}`
                               : ""}
@@ -4054,14 +4318,11 @@ export function DepartmentKpiWorkspace({
                   unit={editingActivity?.unit}
                 />
               ) : null}
-              <JobAssessmentFields
+              <ActivityNatureFields
                 workCategory={editingActivity?.workCategory}
-                difficultyLevel={editingActivity?.difficultyLevel}
-                dueDate={editingActivity?.dueDate}
-                completedDate={editingActivity?.completedDate}
-                delayCause={editingActivity?.delayCause}
-                qualityScore={editingActivity?.qualityScore}
-                status={editingActivity?.status ?? "planned"}
+                projectId={editingActivity?.projectId}
+                projects={deptProjects}
+                onProjectChange={applyActivityProject}
               />
               {currentDept?.code === "IT" ? (
                 <div className="flex gap-1 rounded-xl bg-bg-elevated p-1">
@@ -4102,50 +4363,57 @@ export function DepartmentKpiWorkspace({
                 className="w-full rounded-xl border border-line bg-bg-elevated px-3 py-2"
               />
               {currentDept?.code === "IT" ? (
-                <select
-                  name="company"
-                  defaultValue={
-                    editingActivity
-                      ? activityCompanyName(editingActivity.description)
-                      : ""
-                  }
-                  className="w-full rounded-xl border border-line bg-bg-elevated px-3 py-2"
-                >
-                  <option value="">Pilih company</option>
-                  {companyOptions(
-                    entities,
-                    editingActivity
-                      ? activityCompanyName(editingActivity.description)
-                      : "",
-                  ).map((name) => (
-                    <option key={name} value={name}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
+                <div className="space-y-1">
+                  <select
+                    name="company"
+                    value={activityCompany}
+                    disabled={Boolean(activityProjectId)}
+                    onChange={(event) => setActivityCompany(event.target.value)}
+                    className="w-full rounded-xl border border-line bg-bg-elevated px-3 py-2 disabled:opacity-70"
+                  >
+                    <option value="">Pilih company</option>
+                    {companyOptions(entities, activityCompany).map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                  {activityProjectId ? (
+                    <p className="text-[11px] text-ink-muted">
+                      Company mengikuti project yang dipilih, sesuai pilihan saat
+                      project dibuat.
+                    </p>
+                  ) : null}
+                </div>
               ) : null}
               <div className="space-y-1">
                 <input type="hidden" name="scoreIndicatorId" value={scoreIndicatorId} />
                 <button
                   type="button"
+                  disabled={Boolean(activityProjectId)}
                   onClick={() => {
                     setScoreRuleQuery("");
-                    setScoreRuleOpen(true);
+                    setScoreRuleOpen("activity");
                   }}
-                  className="flex w-full items-center justify-between gap-3 rounded-xl border border-line bg-bg-elevated px-3 py-2 text-left text-sm hover:border-brand"
+                  className="flex w-full items-center justify-between gap-3 rounded-xl border border-line bg-bg-elevated px-3 py-2 text-left text-sm hover:border-brand disabled:cursor-default disabled:hover:border-line"
                 >
                   <span className="font-semibold text-ink">
                     {scoreIndicatorId
                       ? scoreRuleLabel(scoreIndicatorId)
-                      : "Aturan skor KPI (opsional)"}
+                      : activityProjectId
+                        ? "Project ini belum punya aturan skor KPI"
+                        : "Aturan skor KPI (opsional)"}
                   </span>
-                  <span className="shrink-0 text-xs font-medium text-brand">Pilih</span>
+                  {activityProjectId ? null : (
+                    <span className="shrink-0 text-xs font-medium text-brand">Pilih</span>
+                  )}
                 </button>
                 <p className="text-[11px] text-ink-muted">
-                  Pilih aturan departemen ini. Kegiatan selesai dihitung 100%,
-                  berjalan 50%, lalu masuk skor aturan itu.
+                  {activityProjectId
+                    ? "Aturan skor mengikuti project yang dipilih, sesuai pilihan saat project dibuat."
+                    : "Pilih aturan departemen ini. Kegiatan selesai dihitung 100%, berjalan 50%, lalu masuk skor aturan itu."}
                 </p>
-                {scoreIndicatorId ? (
+                {scoreIndicatorId && !activityProjectId ? (
                   <button
                     type="button"
                     onClick={() => setScoreIndicatorId("")}
@@ -4161,6 +4429,12 @@ export function DepartmentKpiWorkspace({
                 selectedIds={collaboratorStaffIds}
                 query={collaboratorQuery}
                 page={collaboratorCurrentPage}
+                locked={Boolean(activityProjectId)}
+                hint={
+                  activityProjectId
+                    ? "Karyawan terlibat mengikuti project yang dipilih, sesuai pilihan saat project dibuat."
+                    : undefined
+                }
                 onQueryChange={(value) => {
                   setCollaboratorQuery(value);
                   setCollaboratorPage(1);
@@ -4168,20 +4442,6 @@ export function DepartmentKpiWorkspace({
                 onPageChange={setCollaboratorPage}
                 onToggle={toggleCollaborator}
               />
-              {hasActivityField(currentDept, "project") ? (
-                <select
-                  name="projectId"
-                  defaultValue={editingActivity?.projectId ?? ""}
-                  className="w-full rounded-xl border border-line bg-bg-elevated px-3 py-2"
-                >
-                  <option value="">Project terkait (opsional)</option>
-                  {deptProjects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.code} — {p.title}
-                    </option>
-                  ))}
-                </select>
-              ) : null}
               {hasActivityField(currentDept, "description") ? (
                 <textarea
                   name={currentDept?.code === "IT" ? "remark" : "description"}
@@ -4205,30 +4465,42 @@ export function DepartmentKpiWorkspace({
               hasActivityField(currentDept, "date") ? (
                 <div className="grid grid-cols-2 gap-2">
                   {hasActivityField(currentDept, "status") ? (
-                    <select
-                      name="status"
-                      defaultValue={
-                        editingActivity?.status &&
-                        editingActivity.status !== "planned"
-                          ? editingActivity.status
-                          : "in_progress"
-                      }
-                      className="rounded-xl border border-line bg-bg-elevated px-3 py-2"
-                    >
-                      {Object.entries(ACTIVITY_STATUS_FORM).map(([k, v]) => (
-                        <option key={k} value={k}>
-                          {v}
-                        </option>
-                      ))}
-                    </select>
+                    <label className="text-sm">
+                      <span className="text-xs text-ink-muted">Status</span>
+                      <select
+                        name="status"
+                        defaultValue={
+                          editingActivity?.status &&
+                          editingActivity.status !== "planned"
+                            ? editingActivity.status
+                            : "in_progress"
+                        }
+                        className="mt-1 w-full rounded-xl border border-line bg-bg-elevated px-3 py-2"
+                      >
+                        {Object.entries(ACTIVITY_STATUS_FORM).map(([k, v]) => (
+                          <option key={k} value={k}>
+                            {v}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
                   ) : null}
                   {hasActivityField(currentDept, "date") ? (
-                    <input
-                      name="activityDate"
-                      type="date"
-                      defaultValue={editingActivity?.activityDate ?? ""}
-                      className="rounded-xl border border-line bg-bg-elevated px-3 py-2"
-                    />
+                    <label className="text-sm">
+                      <span className="text-xs text-ink-muted">
+                        Tanggal kegiatan
+                      </span>
+                      <input
+                        name="activityDate"
+                        type="date"
+                        defaultValue={editingActivity?.activityDate ?? ""}
+                        className="mt-1 w-full rounded-xl border border-line bg-bg-elevated px-3 py-2"
+                      />
+                      <span className="mt-1 block text-[11px] text-ink-muted">
+                        Tanggal kegiatan dikerjakan. Jika dikosongkan, dipakai
+                        tanggal hari ini.
+                      </span>
+                    </label>
                   ) : null}
                 </div>
               ) : null}
@@ -5982,13 +6254,17 @@ export function DepartmentKpiWorkspace({
             type="button"
             className="absolute inset-0 bg-black/40"
             aria-label="Tutup"
-            onClick={() => setScoreRuleOpen(false)}
+            onClick={() => setScoreRuleOpen(null)}
           />
           <div className="relative flex max-h-[80vh] w-full max-w-lg flex-col rounded-2xl border border-line bg-surface shadow-xl">
             <div className="border-b border-line px-4 py-3">
               <h3 className="font-semibold">Pilih aturan skor KPI</h3>
               <p className="mt-1 text-xs text-ink-muted">
-                Aturan skor {deptPrintLabel}. Satu aturan ditampilkan sekali.
+                Aturan skor{" "}
+                {activeScoreRuleDept
+                  ? `${activeScoreRuleDept.code} — ${activeScoreRuleDept.name}`
+                  : "departemen"}
+                . Satu aturan ditampilkan sekali.
               </p>
               <input
                 autoFocus
@@ -5999,20 +6275,20 @@ export function DepartmentKpiWorkspace({
               />
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto p-2">
-              {scoreRuleChoices.length === 0 ? (
+              {activeScoreRuleChoices.length === 0 ? (
                 <p className="px-3 py-8 text-center text-sm text-ink-muted">
                   Tidak ada aturan skor untuk departemen ini.
                 </p>
               ) : (
-                scoreRuleChoices.map((indicator) => {
-                  const fn = functions.find(
+                activeScoreRuleChoices.map((indicator) => {
+                  const fn = initialFunctions.find(
                     (item) => item.id === indicator.kpiFunctionId,
                   );
                   const selected =
-                    indicator.id === scoreIndicatorId ||
-                    deptIndicators.some(
+                    indicator.id === activeScoreRuleId ||
+                    scoreIndicators.some(
                       (item) =>
-                        item.id === scoreIndicatorId &&
+                        item.id === activeScoreRuleId &&
                         sameDepartmentScoreRule(item, indicator),
                     );
                   return (
@@ -6020,8 +6296,12 @@ export function DepartmentKpiWorkspace({
                       key={indicator.id}
                       type="button"
                       onClick={() => {
-                        setScoreIndicatorId(indicator.id);
-                        setScoreRuleOpen(false);
+                        if (scoreRuleOpen === "project") {
+                          setProjectScoreIndicatorId(indicator.id);
+                        } else {
+                          setScoreIndicatorId(indicator.id);
+                        }
+                        setScoreRuleOpen(null);
                       }}
                       className={`mb-1 w-full rounded-xl px-3 py-2 text-left hover:bg-brand-soft ${
                         selected ? "bg-brand-soft" : ""

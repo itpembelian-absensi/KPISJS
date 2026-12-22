@@ -8,6 +8,7 @@ import {
   difficultyLabel,
   resolvedDifficultyLevel,
 } from "@/lib/work-kpi";
+import { activityCompanyName, activityRemarkText } from "@/lib/work-report";
 import type {
   Department,
   KpiActivity,
@@ -169,11 +170,19 @@ export function ProjectDetailClient({
           ) : null}
         </dl>
 
-        {project.description ? (
+        {activityCompanyName(project.description) ? (
+          <div>
+            <p className="text-xs text-ink-muted">Company</p>
+            <p className="mt-1 text-sm font-medium">
+              {activityCompanyName(project.description)}
+            </p>
+          </div>
+        ) : null}
+        {activityRemarkText(project.description) ? (
           <div>
             <p className="text-xs text-ink-muted">Deskripsi</p>
             <p className="mt-1 whitespace-pre-wrap text-sm">
-              {project.description}
+              {activityRemarkText(project.description)}
             </p>
           </div>
         ) : null}

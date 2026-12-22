@@ -97,7 +97,7 @@ export async function buildWorkReportPdf(input: {
     for (const row of group.rows) {
       ensureSpace(doc, row.photoUrls.length ? 120 : 52);
       const kind =
-        group.id === "pending"
+        group.id.startsWith("pending")
           ? `${row.kind === "activity" ? "Kegiatan" : "Project"} · `
           : "";
       doc

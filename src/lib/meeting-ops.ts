@@ -37,6 +37,7 @@ type ItemRow = {
   owner_staff_id?: string | null;
   owner_staff_ids_json?: string | null;
   department_ids_json?: string | null;
+  project_id?: string | null;
   owner_name: string;
   start_date?: string | null;
   due_date: string;
@@ -66,6 +67,7 @@ function mapItem(row: ItemRow): MeetingItem {
     ownerName: row.owner_name || "",
     startDate: row.start_date || "",
     dueDate: row.due_date || "",
+    projectId: row.project_id || "",
     status,
     sessions: [],
     sortOrder: Number(row.sort_order) || 0,
@@ -139,6 +141,7 @@ export type MeetingItemInput = {
   ownerName?: string;
   startDate?: string;
   dueDate?: string;
+  projectId?: string;
   status?: string;
   /** Id bahasan yang masih berjalan. Tidak dibuat ulang. */
   continuedFromId?: string;
@@ -191,6 +194,52 @@ export function meetingMatchesScope(
   return departmentIds.some((id) => scope.includes(id));
 }
 
+function uniqueIds(values: unknown[]): string[] {
+  return Array.from(
+    new Set(values.map((value) => String(value ?? "").trim()).filter(Boolean)),
+  );
+}
+
+export function departmentIdsFromAttendees(attendeeStaffIds: string[]): string[] {
+  const ids = uniqueIds(attendeeStaffIds).filter((id) => id !== "*");
+  if (ids.length === 0) return [];
+  const rows = getDb()
+    .prepare(
+      `SELECT DISTINCT department_id AS departmentId
+       FROM staff
+       WHERE id IN (${ids.map(() => "?").join(", ")})`,
+    )
+    .all(...ids) as Array<{ departmentId: string | null }>;
+  return uniqueIds(rows.map((row) => row.departmentId));
+}
+
+export function resolveMeetingDepartmentIds(input: {
+  attendeeStaffIds?: string[];
+  fallbackDepartmentIds?: string[];
+  actorUserId?: string;
+}): string[] {
+  const fromAttendees = departmentIdsFromAttendees(input.attendeeStaffIds ?? []);
+  if (fromAttendees.length > 0) return fromAttendees;
+
+  const fallback = uniqueIds(input.fallbackDepartmentIds ?? []);
+  if (fallback.includes("*")) return ["*"];
+  if (fallback.length > 0) return fallback;
+
+  if (input.actorUserId) {
+    const row = getDb()
+      .prepare(
+        `SELECT s.department_id AS departmentId
+         FROM users u
+         JOIN staff s ON s.id = u.staff_id
+         WHERE u.id = ?`,
+      )
+      .get(input.actorUserId) as { departmentId: string | null } | undefined;
+    const actorDepartmentId = String(row?.departmentId || "").trim();
+    if (actorDepartmentId) return [actorDepartmentId];
+  }
+  return [];
+}
+
 export function listMeetingNotes(departmentIds?: string[]): MeetingNote[] {
   const db = getDb();
   const notes = db
@@ -241,6 +290,15 @@ export function getMeetingNote(id: string): MeetingNote | null {
   );
 }
 
+function normalizeProjectId(value: unknown): string {
+  const id = String(value || "").trim();
+  if (!id) return "";
+  const row = getDb()
+    .prepare("SELECT id FROM kpi_projects WHERE id = ?")
+    .get(id) as { id: string } | undefined;
+  return row?.id ?? "";
+}
+
 function cleanItems(items: MeetingItemInput[] | undefined) {
   const cleaned: Array<{
     id: string;
@@ -252,6 +310,7 @@ function cleanItems(items: MeetingItemInput[] | undefined) {
     ownerName: string;
     startDate: string;
     dueDate: string;
+    projectId: string;
     status: MeetingItemStatus;
     continuedFromId: string;
     sessionNote: string;
@@ -265,25 +324,31 @@ function cleanItems(items: MeetingItemInput[] | undefined) {
       : "open";
     const start = String(raw.startDate || "").slice(0, 10);
     const due = String(raw.dueDate || "").slice(0, 10);
+    const ownerStaffIds = [
+      ...new Set(
+        [
+          ...(Array.isArray(raw.ownerStaffIds) ? raw.ownerStaffIds : []),
+          raw.ownerStaffId || "",
+        ]
+          .map((id) => String(id).trim())
+          .filter((id) => id && id !== "*"),
+      ),
+    ];
+    const fromOwners = departmentIdsFromAttendees(ownerStaffIds);
     cleaned.push({
       id: raw.id && raw.id.length > 0 ? raw.id : randomUUID(),
       topic,
       problemDetail: String(raw.problemDetail || "").trim(),
       detail: String(raw.detail || "").trim(),
-      departmentIds: normalizeItemDepartmentIds(raw.departmentIds),
-      ownerStaffIds: [
-        ...new Set(
-          [
-            ...(Array.isArray(raw.ownerStaffIds) ? raw.ownerStaffIds : []),
-            raw.ownerStaffId || "",
-          ]
-            .map((id) => String(id).trim())
-            .filter((id) => id && id !== "*"),
-        ),
-      ],
+      departmentIds:
+        fromOwners.length > 0
+          ? fromOwners
+          : normalizeItemDepartmentIds(raw.departmentIds),
+      ownerStaffIds,
       ownerName: String(raw.ownerName || "").trim(),
       startDate: /^\d{4}-\d{2}-\d{2}$/.test(start) ? start : "",
       dueDate: /^\d{4}-\d{2}-\d{2}$/.test(due) ? due : "",
+      projectId: normalizeProjectId(raw.projectId),
       status,
       continuedFromId: String(raw.continuedFromId || "").trim(),
       sessionNote: String(raw.sessionNote || "").trim(),
@@ -426,6 +491,7 @@ function applyImportedContinuation(
     ownerName: string;
     startDate: string;
     dueDate: string;
+    projectId: string;
     status: MeetingItemStatus;
     sessionNote: string;
     mergeIntoExisting: boolean;
@@ -435,7 +501,8 @@ function applyImportedContinuation(
   const source = db
     .prepare(
       `SELECT id, meeting_id, problem_detail, detail, department_ids_json,
-              owner_staff_id, owner_staff_ids_json, owner_name, start_date, due_date
+              owner_staff_id, owner_staff_ids_json, owner_name, start_date, due_date,
+              project_id
        FROM meeting_items WHERE id = ?`,
     )
     .get(item.continuedFromId) as
@@ -450,6 +517,7 @@ function applyImportedContinuation(
         owner_name: string | null;
         start_date: string | null;
         due_date: string | null;
+        project_id: string | null;
       }
     | undefined;
   if (!source) {
@@ -479,7 +547,7 @@ function applyImportedContinuation(
       `UPDATE meeting_items SET
         problem_detail = ?, detail = ?, department_ids_json = ?,
         owner_staff_id = ?, owner_staff_ids_json = ?, owner_name = ?,
-        start_date = ?, due_date = ?, status = ?, updated_at = ?
+        start_date = ?, due_date = ?, project_id = ?, status = ?, updated_at = ?
        WHERE id = ?`,
     ).run(
       appendUniqueText(source.problem_detail || "", item.problemDetail),
@@ -492,6 +560,7 @@ function applyImportedContinuation(
         : source.owner_name || "",
       item.startDate || source.start_date || "",
       item.dueDate || source.due_date || "",
+      item.projectId || source.project_id || "",
       item.status,
       now,
       source.id,
@@ -519,32 +588,6 @@ export function saveMeetingNote(
 ): { meeting?: MeetingNote; meetings?: MeetingNote[]; error?: string } {
   const title = input.title.trim();
   const meetingDate = input.meetingDate.slice(0, 10);
-  const requested = [
-    ...(input.departmentIds ?? []),
-    ...(input.departmentId ? [input.departmentId] : []),
-  ];
-  const departmentIds = [...new Set(requested.map((id) => id.trim()).filter(Boolean))];
-  if (departmentIds.includes("*")) {
-    departmentIds.splice(0, departmentIds.length, "*");
-  }
-  if (!title) return { error: "Judul notulen wajib diisi" };
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(meetingDate)) {
-    return { error: "Tanggal meeting tidak valid" };
-  }
-  if (departmentIds.length === 0) return { error: "Pilih minimal satu departemen" };
-
-  if (!departmentIds.includes("*")) {
-    const known = getDb()
-      .prepare(
-        `SELECT id FROM departments WHERE id IN (${departmentIds.map(() => "?").join(", ")})`,
-      )
-      .all(...departmentIds) as Array<{ id: string }>;
-    if (known.length !== departmentIds.length) {
-      return { error: "Ada departemen yang tidak ditemukan" };
-    }
-  }
-  const departmentId = departmentIds[0];
-  const departmentIdsJson = JSON.stringify(departmentIds);
   const attendeeStaffIds = [
     ...new Set(
       (input.attendeeStaffIds ?? [])
@@ -563,6 +606,36 @@ export function saveMeetingNote(
   if (knownStaff.length !== attendeeStaffIds.length) {
     return { error: "Ada peserta karyawan yang tidak ditemukan" };
   }
+  const existing = input.id ? getMeetingNote(input.id) : null;
+  const departmentIds = resolveMeetingDepartmentIds({
+    attendeeStaffIds,
+    fallbackDepartmentIds: [
+      ...(input.departmentIds ?? []),
+      ...(input.departmentId ? [input.departmentId] : []),
+      ...(existing?.departmentIds ?? []),
+    ],
+    actorUserId: actor.id,
+  });
+  if (!title) return { error: "Judul notulen wajib diisi" };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(meetingDate)) {
+    return { error: "Tanggal meeting tidak valid" };
+  }
+  if (departmentIds.length === 0) {
+    return { error: "Pilih minimal satu peserta karyawan" };
+  }
+
+  if (!departmentIds.includes("*")) {
+    const known = getDb()
+      .prepare(
+        `SELECT id FROM departments WHERE id IN (${departmentIds.map(() => "?").join(", ")})`,
+      )
+      .all(...departmentIds) as Array<{ id: string }>;
+    if (known.length !== departmentIds.length) {
+      return { error: "Ada departemen yang tidak ditemukan" };
+    }
+  }
+  const departmentId = departmentIds[0];
+  const departmentIdsJson = JSON.stringify(departmentIds);
   const externalAttendees = String(input.externalAttendees || "")
     .split(/[,;\n]/)
     .map((name) => name.trim())
@@ -695,8 +768,8 @@ export function saveMeetingNote(
       `INSERT INTO meeting_items (
         id, meeting_id, topic, problem_detail, detail, owner_staff_id,
         owner_staff_ids_json, department_ids_json, owner_name,
-        start_date, due_date, status, sort_order, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        start_date, due_date, project_id, status, sort_order, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         meeting_id = excluded.meeting_id,
         topic = excluded.topic,
@@ -708,6 +781,7 @@ export function saveMeetingNote(
         owner_name = excluded.owner_name,
         start_date = excluded.start_date,
         due_date = excluded.due_date,
+        project_id = excluded.project_id,
         status = excluded.status,
         sort_order = excluded.sort_order,
         updated_at = excluded.updated_at`,
@@ -743,6 +817,7 @@ export function saveMeetingNote(
         ownerName,
         item.startDate,
         item.dueDate,
+        item.projectId,
         item.status,
         index,
         now,
@@ -819,8 +894,8 @@ export function addImportedBahasan(
       `INSERT INTO meeting_items (
         id, meeting_id, topic, problem_detail, detail, owner_staff_id,
         owner_staff_ids_json, department_ids_json, owner_name,
-        start_date, due_date, status, sort_order, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        start_date, due_date, project_id, status, sort_order, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     for (const item of draft) {
       if (item.continuedFromId) {
@@ -848,6 +923,7 @@ export function addImportedBahasan(
         item.ownerName,
         item.startDate,
         item.dueDate,
+        item.projectId,
         item.status,
         order,
         now,
@@ -911,6 +987,7 @@ export function updateMeetingItem(
     ownerName: string;
     startDate: string;
     dueDate: string;
+    projectId: string;
     status: string;
   },
 ): { meetings?: MeetingNote[]; error?: string } {
@@ -932,9 +1009,6 @@ export function updateMeetingItem(
     .get(itemId) as { meeting_id: string } | undefined;
   if (!row) return { error: "Bahasan tidak ditemukan" };
 
-  const departmentIds: string[] = Array.from(
-    new Set(input.departmentIds.map((id) => id.trim()).filter(Boolean)),
-  );
   const requestedOwners: string[] = Array.from(
     new Set(input.ownerStaffIds.map((id) => id.trim()).filter(Boolean)),
   );
@@ -948,6 +1022,13 @@ export function updateMeetingItem(
           .all(...requestedOwners) as Array<{ id: string; name: string }>);
   const nameById = new Map(ownerRows.map((person) => [person.id, person.name]));
   const ownerStaffIds = requestedOwners.filter((id) => nameById.has(id));
+  const fromOwners = departmentIdsFromAttendees(ownerStaffIds);
+  const departmentIds: string[] =
+    fromOwners.length > 0
+      ? fromOwners
+      : Array.from(
+          new Set(input.departmentIds.map((id) => id.trim()).filter(Boolean)),
+        );
   const ownerName = ownerStaffIds.length
     ? ownerStaffIds
         .map((id) => nameById.get(id) || "")
@@ -960,7 +1041,7 @@ export function updateMeetingItem(
     `UPDATE meeting_items SET
       topic = ?, problem_detail = ?, detail = ?,
       owner_staff_id = ?, owner_staff_ids_json = ?, department_ids_json = ?,
-      owner_name = ?, start_date = ?, due_date = ?, status = ?, updated_at = ?
+      owner_name = ?, start_date = ?, due_date = ?, project_id = ?, status = ?, updated_at = ?
      WHERE id = ?`,
   ).run(
     topic,
@@ -972,6 +1053,7 @@ export function updateMeetingItem(
     ownerName,
     startDate,
     dueDate,
+    normalizeProjectId(input.projectId),
     status,
     now,
     itemId,

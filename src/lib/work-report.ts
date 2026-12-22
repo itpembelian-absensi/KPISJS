@@ -1,5 +1,6 @@
 import { formatReportMonth } from "./report-period";
 import { formatTimeRange } from "./staff-timing";
+import { isProjectNature } from "./work-kpi";
 import type {
   Department,
   KpiActivity,
@@ -250,9 +251,7 @@ export function buildProjectRows(
   });
 }
 
-export type WorkReportGroupId =
-  | KpiActivityFrequency
-  | "pending";
+export type WorkReportGroupId = string;
 
 export type WorkReportGroup = {
   id: WorkReportGroupId;
@@ -281,32 +280,56 @@ export function buildWorkReportGroups(
   const pendingActs = activities.filter((a) => isActivityPending(a.status));
   const pendingProjs = projects.filter((p) => isProjectPending(p.status));
 
-  return WORK_REPORT_GROUPS.map((g) => {
+  const natureGroups = [
+    {
+      id: "project",
+      label: "Proyek",
+      match: (activity: KpiActivity) => isProjectNature(activity),
+    },
+    {
+      id: "non-project",
+      label: "Non proyek",
+      match: (activity: KpiActivity) => !isProjectNature(activity),
+    },
+  ];
+
+  return WORK_REPORT_GROUPS.flatMap((g) => {
     if (g.id === "pending") {
-      return {
-        ...g,
-        rows: [
-          ...buildActivityRows(
-            pendingActs,
+      return [
+        ...natureGroups.map((nature) => ({
+          id: `pending-${nature.id}`,
+          label: `Pending · ${nature.label}`,
+          rows: buildActivityRows(
+            pendingActs.filter((activity) => nature.match(activity)),
             departments,
             staff,
             projects,
             functions,
           ),
-          ...buildProjectRows(pendingProjs, departments, staff, functions),
-        ],
-      };
+        })),
+        {
+          id: "pending-projects",
+          label: "Pending · Project",
+          rows: buildProjectRows(pendingProjs, departments, staff, functions),
+        },
+      ].filter((group) => group.rows.length > 0);
     }
-    return {
-      ...g,
-      rows: buildActivityRows(
-        activeActs.filter((a) => (a.frequency || "daily") === g.id),
-        departments,
-        staff,
-        projects,
-        functions,
-      ),
-    };
+    const frequencyActs = activeActs.filter(
+      (activity) => (activity.frequency || "daily") === g.id,
+    );
+    return natureGroups
+      .map((nature) => ({
+        id: `${g.id}-${nature.id}`,
+        label: `${g.label} · ${nature.label}`,
+        rows: buildActivityRows(
+          frequencyActs.filter((activity) => nature.match(activity)),
+          departments,
+          staff,
+          projects,
+          functions,
+        ),
+      }))
+      .filter((group) => group.rows.length > 0);
   });
 }
 
@@ -454,7 +477,7 @@ export function formatWorkReportWhatsAppText(
     const show = g.rows.slice(0, 12);
     for (const r of show) {
       const kind =
-        g.id === "pending"
+        g.id.startsWith("pending")
           ? r.kind === "activity"
             ? "[Keg] "
             : "[Proj] "

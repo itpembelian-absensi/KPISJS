@@ -31,10 +31,25 @@ import {
 } from "@/lib/meeting-wa";
 import type {
   Department,
+  KpiProject,
   MeetingItem,
   MeetingItemStatus,
   MeetingNote,
 } from "@/lib/types";
+
+type ProjectOption = Pick<
+  KpiProject,
+  | "id"
+  | "code"
+  | "title"
+  | "description"
+  | "departmentId"
+  | "status"
+  | "ownerStaffId"
+  | "collaboratorStaffIds"
+  | "startDate"
+  | "endDate"
+>;
 
 type StaffOption = { id: string; name: string; departmentId: string };
 
@@ -49,6 +64,8 @@ type DraftItem = {
   ownerName: string;
   startDate: string;
   dueDate: string;
+  projectId: string;
+  linkProject: boolean;
   status: MeetingItemStatus;
   continuedFromId?: string;
   sessionNote?: string;
@@ -88,8 +105,122 @@ function emptyItem(): DraftItem {
     ownerName: "",
     startDate: "",
     dueDate: "",
+    projectId: "",
+    linkProject: false,
     status: "open",
   };
+}
+
+function projectStatusToMeeting(
+  status: KpiProject["status"],
+): MeetingItemStatus {
+  if (status === "done") return "done";
+  if (status === "active" || status === "on_hold") return "in_progress";
+  return "open";
+}
+
+function applyProjectData(
+  draft: DraftItem,
+  project: ProjectOption,
+  staff: StaffOption[],
+): DraftItem {
+  const known = new Set(staff.map((person) => person.id));
+  const ownerStaffIds = [
+    project.ownerStaffId ?? "",
+    ...(project.collaboratorStaffIds ?? []),
+  ].filter((id) => id && known.has(id));
+  const ownerName = ownerStaffIds
+    .map((id) => staff.find((person) => person.id === id)?.name)
+    .filter((name): name is string => Boolean(name))
+    .join(", ");
+  const nextOwnerStaffIds =
+    ownerStaffIds.length > 0 ? ownerStaffIds : draft.ownerStaffIds;
+  const departmentIds = departmentIdsFromStaffIds(nextOwnerStaffIds, staff);
+  return {
+    ...draft,
+    linkProject: true,
+    projectId: project.id,
+    topic: project.title,
+    problemDetail: project.description || draft.problemDetail,
+    departmentIds:
+      departmentIds.length > 0
+        ? departmentIds
+        : project.departmentId
+          ? [project.departmentId]
+          : draft.departmentIds,
+    ownerStaffIds: nextOwnerStaffIds,
+    ownerName: ownerName || draft.ownerName,
+    startDate: project.startDate || draft.startDate,
+    dueDate: project.endDate || draft.dueDate,
+    status: projectStatusToMeeting(project.status),
+  };
+}
+
+function ProjectLinkFields({
+  draft,
+  projects,
+  staff,
+  onChange,
+}: {
+  draft: DraftItem;
+  projects: ProjectOption[];
+  staff: StaffOption[];
+  onChange: (next: DraftItem) => void;
+}) {
+  return (
+    <div className="space-y-2 rounded-xl border border-line bg-bg-elevated/50 p-3 sm:col-span-2">
+      <p className="text-xs font-medium text-ink">Data project</p>
+      <div className="flex flex-wrap gap-3 text-sm">
+        <label className="flex items-center gap-2">
+          <input
+            type="radio"
+            checked={!draft.linkProject}
+            onChange={() =>
+              onChange({ ...draft, linkProject: false, projectId: "" })
+            }
+          />
+          Tidak link ke project
+        </label>
+        <label className="flex items-center gap-2">
+          <input
+            type="radio"
+            checked={draft.linkProject}
+            onChange={() => onChange({ ...draft, linkProject: true })}
+          />
+          Ambil data project
+        </label>
+      </div>
+      {draft.linkProject ? (
+        <label className="block text-sm">
+          <span className="text-xs text-ink-muted">Pilih project</span>
+          <select
+            required
+            value={draft.projectId}
+            onChange={(event) => {
+              const project = projects.find((row) => row.id === event.target.value);
+              if (!project) {
+                onChange({ ...draft, linkProject: true, projectId: "" });
+                return;
+              }
+              onChange(applyProjectData(draft, project, staff));
+            }}
+            className="mt-1 w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm"
+          >
+            <option value="">Pilih project</option>
+            {projects.map((project) => (
+              <option key={project.id} value={project.id}>
+                {project.code} — {project.title}
+              </option>
+            ))}
+          </select>
+          <p className="mt-1 text-[11px] text-ink-muted">
+            Topik, PIC, departemen, jadwal, dan status diambil dari project.
+            Bahasan yang tertaut dihitung sebagai project pada KPI.
+          </p>
+        </label>
+      ) : null}
+    </div>
+  );
 }
 
 function itemDepartmentLabel(
@@ -140,6 +271,19 @@ function bahasanDepartmentName(
   return names.join(", ");
 }
 
+function departmentIdsFromStaffIds(
+  ids: string[],
+  people: StaffOption[],
+): string[] {
+  return Array.from(
+    new Set(
+      ids
+        .map((id) => people.find((person) => person.id === id)?.departmentId || "")
+        .filter(Boolean),
+    ),
+  );
+}
+
 function draftDepartmentIds(
   ids: string[] | undefined,
   departments: Department[],
@@ -179,17 +323,23 @@ function draftFromItem(
       .map((id) => people.find((person) => person.id === id)?.name)
       .filter((name): name is string => Boolean(name))
       .join(", ") || item.ownerName;
+  const fromOwners = departmentIdsFromStaffIds(ownerStaffIds, people);
   return {
     key: item.id,
     id: item.id,
     topic: item.topic,
     problemDetail: item.problemDetail || "",
     detail: item.detail,
-    departmentIds: draftDepartmentIds(item.departmentIds, departments, companyWide),
+    departmentIds:
+      fromOwners.length > 0
+        ? fromOwners
+        : draftDepartmentIds(item.departmentIds, departments, companyWide),
     ownerStaffIds,
     ownerName,
     startDate: item.startDate || "",
     dueDate: item.dueDate,
+    projectId: item.projectId || "",
+    linkProject: Boolean(item.projectId),
     status: item.status,
   };
 }
@@ -211,12 +361,14 @@ export function MeetingWorkspace({
   companyWide,
   staff,
   phoneBook,
+  projects,
   initialMeetings,
 }: {
   departments: Department[];
   companyWide: boolean;
   staff: StaffOption[];
   phoneBook: ReminderPerson[];
+  projects: ProjectOption[];
   initialMeetings: MeetingNote[];
 }) {
   const today = todayIso();
@@ -250,10 +402,6 @@ export function MeetingWorkspace({
     topic: string;
   } | null>(null);
   const [dateBusy, setDateBusy] = useState(false);
-  const [allDepartments, setAllDepartments] = useState(false);
-  const [departmentIds, setDepartmentIds] = useState<string[]>(
-    departments[0] ? [departments[0].id] : [],
-  );
   const [title, setTitle] = useState("");
   const [meetingDate, setMeetingDate] = useState(today);
   const [meetingTime, setMeetingTime] = useState("");
@@ -566,31 +714,7 @@ export function MeetingWorkspace({
           ];
   const openReminderRows = reminderSource.filter((row) => row.item.status !== "done");
 
-  function pendingDrafts(excludeMeetingId = ""): DraftItem[] {
-    const best = new Map<string, (typeof tracked)[number]>();
-    for (const row of tracked) {
-      if (row.item.status === "done") continue;
-      if (excludeMeetingId && row.meeting.id === excludeMeetingId) continue;
-      const key = normalizeTopic(row.item.topic) || row.item.id;
-      const canonical = findSameTopicKey(best.keys(), key) ?? key;
-      const prev = best.get(canonical);
-      if (!prev || row.meeting.meetingDate > prev.meeting.meetingDate) {
-        best.set(canonical, row);
-      }
-    }
-    return [...best.values()]
-      .sort((a, b) => a.item.topic.localeCompare(b.item.topic, "id"))
-      .map((row) => ({
-        ...draftFromItem(row.item, staff, departments, companyWide),
-        continuedFromId: row.item.id,
-        sessionNote: "",
-      }));
-  }
-
   function resetNewForm() {
-    const pending = pendingDrafts();
-    setAllDepartments(false);
-    setDepartmentIds(departments[0] ? [departments[0].id] : []);
     setTitle("");
     setMeetingDate(today);
     setMeetingTime("");
@@ -598,8 +722,8 @@ export function MeetingWorkspace({
     setExternalAttendees("");
     setAttendeeQuery("");
     setSummary("");
-    setContinued(pending);
-    setItems(pending.length > 0 ? [] : [emptyItem()]);
+    setContinued([]);
+    setItems([emptyItem()]);
     setBahasanDraft(null);
     setError(null);
     setMessage(null);
@@ -651,19 +775,6 @@ export function MeetingWorkspace({
 
   function fillFromMeeting(meeting: MeetingNote) {
     setBahasanDraft(null);
-    if (meeting.departmentIds.includes("*")) {
-      setAllDepartments(true);
-      setDepartmentIds(departments.map((dept) => dept.id));
-    } else {
-      setAllDepartments(false);
-      setDepartmentIds(
-        meeting.departmentIds.length > 0
-          ? meeting.departmentIds
-          : meeting.departmentId
-            ? [meeting.departmentId]
-            : [],
-      );
-    }
     setTitle(meeting.title);
     setMeetingDate(meeting.meetingDate);
     setMeetingTime(meeting.meetingTime);
@@ -869,15 +980,13 @@ export function MeetingWorkspace({
 
   async function save(e: FormEvent) {
     e.preventDefault();
-    const chosenDepartments = allDepartments
-      ? companyWide
-        ? ["*"]
-        : departments.map((dept) => dept.id)
-      : departmentIds;
-    if (chosenDepartments.length === 0) {
-      setError("Pilih minimal satu departemen, atau centang Semua departemen.");
-      return;
-    }
+    const chosenDepartments = Array.from(
+      new Set(
+        attendeeStaffIds
+          .map((id) => staff.find((person) => person.id === id)?.departmentId || "")
+          .filter(Boolean),
+      ),
+    );
     const badSchedule = items.find(
       (item) =>
         item.topic.trim() &&
@@ -888,6 +997,15 @@ export function MeetingWorkspace({
     if (badSchedule) {
       setError(
         `Jadwal / Target selesai "${badSchedule.topic || "bahasan"}" tidak boleh sebelum tanggal awal pembahasan.`,
+      );
+      return;
+    }
+    const missingProject = [...items, ...continued].find(
+      (item) => item.topic.trim() && item.linkProject && !item.projectId,
+    );
+    if (missingProject) {
+      setError(
+        `Pilih project untuk bahasan "${missingProject.topic || "bahasan"}".`,
       );
       return;
     }
@@ -920,6 +1038,7 @@ export function MeetingWorkspace({
                 ownerName: item.ownerName,
                 startDate: item.startDate || meetingDate,
                 dueDate: item.dueDate,
+                projectId: item.linkProject ? item.projectId : "",
                 status: item.status,
               })),
             ...continued
@@ -934,6 +1053,7 @@ export function MeetingWorkspace({
                 ownerName: item.ownerName,
                 startDate: item.startDate,
                 dueDate: item.dueDate,
+                projectId: item.linkProject ? item.projectId : "",
                 status: item.status,
                 sessionNote: item.sessionNote || "",
               })),
@@ -1006,6 +1126,10 @@ export function MeetingWorkspace({
 
   async function saveBahasan(draft: DraftItem) {
     if (!draft.id) return;
+    if (draft.linkProject && !draft.projectId) {
+      setError("Pilih project yang akan ditautkan.");
+      return;
+    }
     if (draft.startDate && draft.dueDate && draft.startDate > draft.dueDate) {
       setError("Jadwal / Target selesai tidak boleh sebelum tanggal awal pembahasan.");
       return;
@@ -1027,6 +1151,7 @@ export function MeetingWorkspace({
           ownerName: draft.ownerName,
           startDate: draft.startDate,
           dueDate: draft.dueDate,
+          projectId: draft.linkProject ? draft.projectId : "",
           status: draft.status,
         }),
       });
@@ -1235,9 +1360,6 @@ export function MeetingWorkspace({
     );
   }
 
-  const pickedDepartmentIds = allDepartments
-    ? departments.map((dept) => dept.id)
-    : departmentIds;
   const attendeeNeedle = attendeeQuery.trim().toLowerCase();
   const visibleStaff = staff
     .filter((person) => {
@@ -1457,7 +1579,7 @@ export function MeetingWorkspace({
           </div>
         </div>
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="text-sm">
+            <label className="text-sm sm:col-span-2">
               <span className="text-xs text-ink-muted">Judul</span>
               <input
                 required
@@ -1467,53 +1589,6 @@ export function MeetingWorkspace({
                 className="mt-1 w-full rounded-xl border border-line bg-bg-elevated px-3 py-2"
               />
             </label>
-            <div className="text-sm sm:col-span-2">
-              <span className="text-xs text-ink-muted">Departemen</span>
-              <div className="mt-1 max-h-44 space-y-1.5 overflow-y-auto rounded-xl border border-line bg-bg-elevated px-3 py-2">
-                <label className="flex items-center gap-2 font-medium">
-                  <input
-                    type="checkbox"
-                    checked={allDepartments}
-                    onChange={(e) => {
-                      const on = e.target.checked;
-                      setAllDepartments(on);
-                      setDepartmentIds(on ? departments.map((dept) => dept.id) : []);
-                    }}
-                  />
-                  Semua departemen
-                </label>
-                {departments.map((dept) => (
-                  <label key={dept.id} className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={allDepartments || departmentIds.includes(dept.id)}
-                      onChange={(e) => {
-                        if (allDepartments) {
-                          setAllDepartments(false);
-                          setDepartmentIds(
-                            e.target.checked
-                              ? departments.map((item) => item.id)
-                              : departments
-                                  .map((item) => item.id)
-                                  .filter((id) => id !== dept.id),
-                          );
-                          return;
-                        }
-                        setDepartmentIds((prev) =>
-                          e.target.checked
-                            ? [...prev, dept.id]
-                            : prev.filter((id) => id !== dept.id),
-                        );
-                      }}
-                    />
-                    {dept.code} — {dept.name}
-                  </label>
-                ))}
-              </div>
-              <p className="mt-1 text-[11px] text-ink-muted">
-                Bisa pilih satu, beberapa, atau semua departemen.
-              </p>
-            </div>
             <label className="text-sm">
               <span className="text-xs text-ink-muted">Tanggal</span>
               <input
@@ -1638,6 +1713,16 @@ export function MeetingWorkspace({
                   key={item.key}
                   className="space-y-2 rounded-xl border border-brand/20 bg-brand-soft/40 p-3"
                 >
+                  <ProjectLinkFields
+                    draft={item}
+                    projects={projects}
+                    staff={staff}
+                    onChange={(next) =>
+                      setContinued((prev) =>
+                        prev.map((row) => (row.key === item.key ? next : row)),
+                      )
+                    }
+                  />
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0">
                       <p className="text-sm font-medium">{item.topic}</p>
@@ -1651,6 +1736,9 @@ export function MeetingWorkspace({
                           ? `${itemDepartmentLabel(item.departmentIds, departments)} · `
                           : ""}
                         {item.ownerName || "Tanpa PIC"}
+                        {item.projectId
+                          ? ` · Project ${projects.find((project) => project.id === item.projectId)?.code || "tertaut"}`
+                          : ""}
                       </p>
                     </div>
                     <button
@@ -1688,24 +1776,25 @@ export function MeetingWorkspace({
                         )}
                       </select>
                     </label>
-                    <label className="text-sm">
-                      <span className="text-xs text-ink-muted">Catatan meeting ini</span>
-                      <input
-                        value={item.sessionNote || ""}
-                        onChange={(e) =>
-                          setContinued((prev) =>
-                            prev.map((row) =>
-                              row.key === item.key
-                                ? { ...row, sessionNote: e.target.value }
-                                : row,
-                            ),
-                          )
-                        }
-                        placeholder="Perkembangan pada tanggal ini"
-                        className="mt-1 w-full rounded-lg border border-line bg-bg-elevated px-3 py-2 text-sm"
-                      />
-                    </label>
                   </div>
+                  <label className="block text-sm">
+                    <span className="text-xs text-ink-muted">Catatan meeting ini</span>
+                    <textarea
+                      value={item.sessionNote || ""}
+                      onChange={(e) =>
+                        setContinued((prev) =>
+                          prev.map((row) =>
+                            row.key === item.key
+                              ? { ...row, sessionNote: e.target.value }
+                              : row,
+                          ),
+                        )
+                      }
+                      rows={10}
+                      placeholder="Perkembangan pada tanggal ini"
+                      className="mt-1 w-full rounded-lg border border-line bg-bg-elevated px-3 py-2 text-sm"
+                    />
+                  </label>
                 </div>
               ))}
               </div>
@@ -1715,7 +1804,7 @@ export function MeetingWorkspace({
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <p className="text-sm font-medium">
-                {editingId || continued.length > 0 ? "Bahasan baru" : "Bahasan"}
+                Bahasan baru
               </p>
               <div className="flex items-center gap-2">
                 <button
@@ -1747,6 +1836,16 @@ export function MeetingWorkspace({
                 key={item.key}
                 className="grid gap-2 rounded-xl border border-line p-3 sm:grid-cols-2"
               >
+                <ProjectLinkFields
+                  draft={item}
+                  projects={projects}
+                  staff={staff}
+                  onChange={(next) =>
+                    setItems((prev) =>
+                      prev.map((row) => (row.key === item.key ? next : row)),
+                    )
+                  }
+                />
                 <label className="text-sm sm:col-span-2">
                   <span className="text-xs text-ink-muted">Topik</span>
                   <input
@@ -1797,18 +1896,6 @@ export function MeetingWorkspace({
                     className="mt-1 w-full rounded-lg border border-line bg-bg-elevated px-3 py-2 text-sm"
                   />
                 </label>
-                <DepartmentChecks
-                  departmentIds={item.departmentIds}
-                  departments={departments}
-                  companyWide={companyWide}
-                  onChange={(next) =>
-                    setItems((prev) =>
-                      prev.map((row) =>
-                        row.key === item.key ? { ...row, departmentIds: next } : row,
-                      ),
-                    )
-                  }
-                />
                 <div className="text-sm sm:col-span-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs text-ink-muted">Penanggung jawab</span>
@@ -1830,16 +1917,6 @@ export function MeetingWorkspace({
                   <div className="mt-2 max-h-36 space-y-1.5 overflow-y-auto rounded-lg border border-line bg-bg-elevated px-3 py-2">
                     {ownerOptions
                       .filter((person) => {
-                        const limited =
-                          item.departmentIds.length > 0 &&
-                          !item.departmentIds.includes("*");
-                        if (
-                          limited &&
-                          !item.departmentIds.includes(person.departmentId) &&
-                          !item.ownerStaffIds.includes(person.id)
-                        ) {
-                          return false;
-                        }
                         const needle = (ownerQueryByKey[item.key] || "")
                           .trim()
                           .toLowerCase();
@@ -1878,6 +1955,10 @@ export function MeetingWorkspace({
                                           ...row,
                                           ownerStaffIds: nextIds,
                                           ownerName: names,
+                                          departmentIds: departmentIdsFromStaffIds(
+                                            nextIds,
+                                            ownerOptions,
+                                          ),
                                         }
                                       : row,
                                   ),
@@ -1895,10 +1976,8 @@ export function MeetingWorkspace({
                       })}
                   </div>
                   <p className="mt-1 text-[11px] text-ink-muted">
-                    Bisa pilih lebih dari satu karyawan.
-                    {item.departmentIds.length > 0
-                      ? " Daftar mengikuti departemen yang dipilih."
-                      : ""}
+                    Bisa pilih lebih dari satu karyawan. Departemen mengikuti
+                    karyawan yang dipilih.
                     {item.ownerName ? ` Terpilih: ${item.ownerName}.` : ""}
                   </p>
                 </div>
@@ -2011,7 +2090,7 @@ export function MeetingWorkspace({
           draft={bahasanDraft}
           departments={departments}
           staff={staff}
-          companyWide={companyWide}
+          projects={projects}
           saving={bahasanSaving}
           marking={markingDate}
           discussedOn={discussionDates(
@@ -2497,80 +2576,6 @@ function StatCard({
   );
 }
 
-function DepartmentChecks({
-  departmentIds,
-  departments,
-  companyWide,
-  onChange,
-}: {
-  departmentIds: string[];
-  departments: Department[];
-  companyWide: boolean;
-  onChange: (next: string[]) => void;
-}) {
-  const allIds = departments.map((dept) => dept.id);
-  const allOn =
-    departmentIds.includes("*") ||
-    (allIds.length > 0 && allIds.every((id) => departmentIds.includes(id)));
-  const explicit = departmentIds.includes("*") ? allIds : departmentIds;
-  const selectedCount = departmentIds.includes("*")
-    ? allIds.length
-    : explicit.filter((id) => allIds.includes(id)).length;
-
-  function toggleAll(on: boolean) {
-    if (!on) {
-      onChange([]);
-      return;
-    }
-    onChange(companyWide ? ["*"] : allIds);
-  }
-
-  function toggleOne(id: string, on: boolean) {
-    const next = on
-      ? [...new Set([...explicit, id])]
-      : explicit.filter((row) => row !== id);
-    if (companyWide && allIds.length > 0 && next.length === allIds.length) {
-      onChange(["*"]);
-      return;
-    }
-    onChange(next);
-  }
-
-  return (
-    <div className="text-sm sm:col-span-2">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs text-ink-muted">Departemen</span>
-        <span className="text-[11px] text-ink-muted">
-          {allOn ? "Semua departemen" : `${selectedCount} departemen`}
-        </span>
-      </div>
-      <div className="mt-1 max-h-36 space-y-1.5 overflow-y-auto rounded-lg border border-line bg-bg-elevated px-3 py-2">
-        <label className="flex items-center gap-2 font-medium">
-          <input
-            type="checkbox"
-            checked={allOn}
-            onChange={(e) => toggleAll(e.target.checked)}
-          />
-          Semua departemen
-        </label>
-        {departments.map((dept) => (
-          <label key={dept.id} className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={allOn || departmentIds.includes(dept.id)}
-              onChange={(e) => toggleOne(dept.id, e.target.checked)}
-            />
-            {dept.code} — {dept.name}
-          </label>
-        ))}
-      </div>
-      <p className="mt-1 text-[11px] text-ink-muted">
-        Bisa pilih satu, dua, beberapa, atau semua departemen.
-      </p>
-    </div>
-  );
-}
-
 function discussionDates(repeat: RepeatInfo | undefined, fallback = ""): string[] {
   if (repeat) {
     return [
@@ -2851,7 +2856,7 @@ function BahasanEditor({
   draft,
   departments,
   staff,
-  companyWide,
+  projects,
   saving,
   marking,
   discussedOn,
@@ -2864,7 +2869,7 @@ function BahasanEditor({
   draft: DraftItem;
   departments: Department[];
   staff: StaffOption[];
-  companyWide: boolean;
+  projects: ProjectOption[];
   saving: boolean;
   marking: boolean;
   discussedOn: string[];
@@ -2886,24 +2891,10 @@ function BahasanEditor({
   }, [discussedKey]);
   const today = todayIso();
   const alreadyToday = dates.includes(today);
-  const deptSummary = item.departmentIds.includes("*")
-    ? "Semua departemen"
-    : item.departmentIds.length === 0
-      ? "Belum pilih departemen"
-      : itemDepartmentLabel(item.departmentIds, departments) ||
-        `${item.departmentIds.length} departemen`;
   const picSummary = item.ownerName || "Belum pilih PIC";
   const people = [...staff].sort((a, b) => a.name.localeCompare(b.name, "id"));
   const needle = ownerQuery.trim().toLowerCase();
   const visiblePeople = people.filter((person) => {
-    const limited = item.departmentIds.length > 0 && !item.departmentIds.includes("*");
-    if (
-      limited &&
-      !item.departmentIds.includes(person.departmentId) &&
-      !item.ownerStaffIds.includes(person.id)
-    ) {
-      return false;
-    }
     if (!needle) return true;
     const dept = departments.find((row) => row.id === person.departmentId);
     return `${person.name} ${dept?.code ?? ""}`.toLowerCase().includes(needle);
@@ -2955,6 +2946,12 @@ function BahasanEditor({
           Tanggal hari ini ditambahkan setelah tanggal pembahasan sebelumnya.
         </p>
       </div>
+      <ProjectLinkFields
+        draft={item}
+        projects={projects}
+        staff={staff}
+        onChange={setItem}
+      />
       <label className="block text-sm">
         <span className="text-xs text-ink-muted">Topik</span>
         <input
@@ -2988,9 +2985,9 @@ function BahasanEditor({
           className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left"
         >
           <span className="min-w-0">
-            <span className="block text-xs font-medium">Departemen &amp; penanggung jawab</span>
+            <span className="block text-xs font-medium">Penanggung jawab</span>
             <span className="block truncate text-[11px] text-ink-muted">
-              {deptSummary} · {picSummary}
+              {picSummary}
             </span>
           </span>
           <span className="shrink-0 text-xs text-brand">
@@ -2999,12 +2996,6 @@ function BahasanEditor({
         </button>
         {showAssignment ? (
           <div className="space-y-3 border-t border-line px-3 py-3">
-      <DepartmentChecks
-        departmentIds={item.departmentIds}
-        departments={departments}
-        companyWide={companyWide}
-        onChange={(departmentIds) => setItem((row) => ({ ...row, departmentIds }))}
-      />
       <div className="text-sm">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs text-ink-muted">Penanggung jawab</span>
@@ -3032,7 +3023,12 @@ function BahasanEditor({
                       .map((id) => people.find((row) => row.id === id)?.name)
                       .filter((name): name is string => Boolean(name))
                       .join(", ");
-                    setItem((row) => ({ ...row, ownerStaffIds, ownerName }));
+                    setItem((row) => ({
+                      ...row,
+                      ownerStaffIds,
+                      ownerName,
+                      departmentIds: departmentIdsFromStaffIds(ownerStaffIds, people),
+                    }));
                   }}
                 />
                 <span>

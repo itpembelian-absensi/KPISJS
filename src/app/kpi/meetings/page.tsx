@@ -1,5 +1,6 @@
 import { MeetingWorkspace } from "@/components/MeetingWorkspace";
 import { getEffectiveDepartmentScope } from "@/lib/auth";
+import { listKpiProjects } from "@/lib/kpi-ops";
 import { listMeetingNotes } from "@/lib/meeting-ops";
 import { requireMenu } from "@/lib/session";
 import { listDepartments, listStaff } from "@/lib/store";
@@ -56,6 +57,23 @@ export default async function MeetingsPage() {
         companyWide={deptScope === "all"}
         staff={staff}
         phoneBook={phoneBook}
+        projects={listKpiProjects()
+          .filter(
+            (project) =>
+              deptScope === "all" || deptScope.includes(project.departmentId),
+          )
+          .map((project) => ({
+            id: project.id,
+            code: project.code,
+            title: project.title,
+            description: project.description,
+            departmentId: project.departmentId,
+            status: project.status,
+            ownerStaffId: project.ownerStaffId,
+            collaboratorStaffIds: project.collaboratorStaffIds,
+            startDate: project.startDate,
+            endDate: project.endDate,
+          }))}
         initialMeetings={listMeetingNotes(
           deptScope === "all" ? undefined : deptScope,
         )}

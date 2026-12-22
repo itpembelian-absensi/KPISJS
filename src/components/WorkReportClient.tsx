@@ -45,7 +45,7 @@ function GroupTable({
         <table className="w-full min-w-[880px] text-left text-sm">
           <thead>
             <tr className="border-b border-line text-xs text-ink-muted uppercase">
-              {group.id === "pending" ? (
+              {group.id.startsWith("pending") ? (
                 <th className="px-3 py-2.5 font-medium">Jenis</th>
               ) : null}
               <th className="px-3 py-2.5 font-medium">Judul</th>
@@ -61,7 +61,7 @@ function GroupTable({
             {group.rows.length === 0 ? (
               <tr>
                 <td
-                  colSpan={group.id === "pending" ? 8 : 7}
+                  colSpan={group.id.startsWith("pending") ? 8 : 7}
                   className="px-3 py-6 text-center text-ink-muted"
                 >
                   Tidak ada data di kelompok ini.
@@ -73,7 +73,7 @@ function GroupTable({
                   key={`${group.id}-${r.kind}-${r.id}`}
                   className="border-b border-line last:border-0 align-top"
                 >
-                  {group.id === "pending" ? (
+                  {group.id.startsWith("pending") ? (
                     <td className="px-3 py-2.5 text-xs text-ink-muted">
                       {r.kind === "activity" ? "Kegiatan" : "Project"}
                       {r.kind === "activity" ? ` · ${r.frequencyLabel}` : ""}
@@ -338,9 +338,13 @@ export function WorkReportClient({
         </div>
 
         <div className="space-y-4">
-          {groups.map((g) => (
-            <GroupTable key={g.id} group={g} />
-          ))}
+          {groups.length === 0 ? (
+            <p className="text-sm text-ink-muted">
+              Tidak ada data pekerjaan di periode ini.
+            </p>
+          ) : (
+            groups.map((g) => <GroupTable key={g.id} group={g} />)
+          )}
         </div>
       </div>
     </div>

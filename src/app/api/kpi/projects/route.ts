@@ -6,7 +6,9 @@ import {
   isStaffDeptKpiLimited,
   SESSION_COOKIE,
 } from "@/lib/auth";
-import { getUserBySessionToken, listStaff } from "@/lib/store";
+import { getDepartment, getUserBySessionToken, listStaff } from "@/lib/store";
+import { findEntityByName } from "@/lib/entity-ops";
+import { activityCompanyName } from "@/lib/work-report";
 import {
   deleteKpiProject,
   getKpiProject,
@@ -15,10 +17,11 @@ import {
   resolveAssignedStaffId,
   upsertKpiProject,
 } from "@/lib/kpi-ops";
+import { listKpiScoreIndicators } from "@/lib/kpi-score-ops";
 import {
   PROJECT_DIFFICULTY_LEVEL,
   PROJECT_WORK_CATEGORY,
-  validateWorkAssessment,
+  normalizeIsoDate,
 } from "@/lib/work-kpi";
 import type { KpiProjectStatus, SessionUser } from "@/lib/types";
 
@@ -145,11 +148,35 @@ export async function POST(req: NextRequest) {
         { status: 400 },
       );
     }
-    const status = (body.status || "planned") as KpiProjectStatus;
+    const status = (
+      body.status || previous?.status || "planned"
+    ) as KpiProjectStatus;
     const workCategory = PROJECT_WORK_CATEGORY;
     const difficultyLevel = PROJECT_DIFFICULTY_LEVEL;
     const dueDate =
       body.endDate != null ? String(body.endDate) : previous?.endDate || "";
+    if (!normalizeIsoDate(dueDate)) {
+      return NextResponse.json(
+        { error: "Tanggal selesai project wajib diisi" },
+        { status: 400 },
+      );
+    }
+    const scoreIndicatorId = String(body.scoreIndicatorId || "").trim();
+    let kpiFunctionId = body.kpiFunctionId ? String(body.kpiFunctionId) : null;
+    if (scoreIndicatorId) {
+      const indicator = listKpiScoreIndicators(departmentId).find(
+        (item) => item.id === scoreIndicatorId && item.active,
+      );
+      if (!indicator) {
+        return NextResponse.json(
+          { error: "Aturan skor tidak ditemukan di departemen ini" },
+          { status: 400 },
+        );
+      }
+      kpiFunctionId = indicator.kpiFunctionId;
+    } else if (body.scoreIndicatorId !== undefined) {
+      kpiFunctionId = null;
+    }
     const completedDate =
       body.completedDate != null
         ? String(body.completedDate)
@@ -164,23 +191,30 @@ export async function POST(req: NextRequest) {
         : body.qualityScore == null || body.qualityScore === ""
           ? null
           : Number(body.qualityScore);
-    const assessmentError = validateWorkAssessment({
-      workCategory,
-      difficultyLevel,
-      dueDate,
-      completedDate,
-      delayCause,
-      status,
-    });
-    if (assessmentError) {
-      return NextResponse.json({ error: assessmentError }, { status: 400 });
+    const description = String(body.description || "");
+    const department = getDepartment(departmentId);
+    if (department?.code === "IT") {
+      const company = activityCompanyName(description);
+      const previousCompany = previous
+        ? activityCompanyName(previous.description)
+        : "";
+      if (company && company.toLowerCase() !== previousCompany.toLowerCase()) {
+        const entity = findEntityByName(company);
+        if (!entity || !entity.active) {
+          return NextResponse.json(
+            { error: "Company harus dipilih dari master entity" },
+            { status: 400 },
+          );
+        }
+      }
     }
     const result = upsertKpiProject({
       id: body.id,
       title: String(body.title),
       departmentId,
-      kpiFunctionId: body.kpiFunctionId || null,
-      description: String(body.description || ""),
+      kpiFunctionId,
+      scoreIndicatorId: scoreIndicatorId || null,
+      description,
       status,
       ownerStaffId,
       collaboratorStaffIds: collaboratorResult.ids,
@@ -195,7 +229,10 @@ export async function POST(req: NextRequest) {
       completedDate,
       delayCause,
       qualityScore,
-      progressPercent: Number(body.progressPercent ?? 0),
+      progressPercent:
+        body.progressPercent == null || body.progressPercent === ""
+          ? (previous?.progressPercent ?? 0)
+          : Number(body.progressPercent),
     });
     if ("error" in result) {
       return NextResponse.json({ error: result.error }, { status: 400 });

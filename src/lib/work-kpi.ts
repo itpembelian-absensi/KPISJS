@@ -1,19 +1,23 @@
 /** Penilaian KPI berbasis bobot pekerjaan. */
 
-export const WORK_CATEGORIES = [
-  "Administrasi",
-  "Operasional",
-  "Pelaporan",
-  "Koordinasi",
-  "Proyek",
-  "Lainnya",
-] as const;
+export const WORK_CATEGORIES = ["Proyek", "Non proyek"] as const;
 
 export type WorkCategory = (typeof WORK_CATEGORIES)[number];
 
 /** Pekerjaan yang sifatnya project selalu memakai bobot terbesar. */
 export const PROJECT_WORK_CATEGORY = "Proyek";
+export const NON_PROJECT_WORK_CATEGORY = "Non proyek";
 export const PROJECT_DIFFICULTY_LEVEL = "sangat_sulit";
+export const NON_PROJECT_DIFFICULTY_LEVEL = "menengah";
+
+/** Kategori lama sebelum pilihan disederhanakan menjadi Proyek / Non proyek. */
+const LEGACY_NON_PROJECT_CATEGORIES = new Set([
+  "Administrasi",
+  "Operasional",
+  "Pelaporan",
+  "Koordinasi",
+  "Lainnya",
+]);
 
 export const DIFFICULTY_LEVELS = [
   {
@@ -143,6 +147,8 @@ export type WorkKpiJob = {
   status: string;
   workCategory: string;
   difficultyLevel: string;
+  /** Project yang ditautkan pada bahasan notulen. */
+  projectId?: string | null;
   dueDate: string | null;
   completedDate: string | null;
   delayCause: string;
@@ -173,7 +179,10 @@ const DELAY_SET = new Set<string>(DELAY_CAUSES.map((item) => item.id));
 
 export function normalizeWorkCategory(value: string | null | undefined): string {
   const text = String(value ?? "").trim();
-  return CATEGORY_SET.has(text) ? text : "";
+  if (!text) return "";
+  if (CATEGORY_SET.has(text)) return text;
+  if (LEGACY_NON_PROJECT_CATEGORIES.has(text)) return NON_PROJECT_WORK_CATEGORY;
+  return "";
 }
 
 export function normalizeDifficultyLevel(
@@ -205,12 +214,13 @@ export function normalizeQualityScore(
 export function isProjectNature(job: {
   kind?: string | null;
   workCategory?: string | null;
+  projectId?: string | null;
 }): boolean {
-  return (
-    job.kind === "project" ||
-    job.kind === "meeting" ||
-    normalizeWorkCategory(job.workCategory) === PROJECT_WORK_CATEGORY
-  );
+  if (job.kind === "project") return true;
+  if (normalizeWorkCategory(job.workCategory) === PROJECT_WORK_CATEGORY) {
+    return true;
+  }
+  return Boolean(String(job.projectId ?? "").trim());
 }
 
 export function resolvedDifficultyLevel(job: {
@@ -502,11 +512,56 @@ export function assessmentFromPriority(input: {
   const due = normalizeIsoDate(input.dueDate);
   const done = input.status === "done";
   return {
-    workCategory: "Operasional",
+    workCategory: NON_PROJECT_WORK_CATEGORY,
     difficultyLevel: difficultyFromPriority(input.priority),
     dueDate: due,
     completedDate: done ? normalizeIsoDate(input.completedDate) || due : "",
     delayCause: "",
     qualityScore: null,
+  };
+}
+
+export function assessmentFromProject(project: {
+  endDate?: string | null;
+  completedDate?: string | null;
+  delayCause?: string | null;
+  qualityScore?: number | null;
+}): WorkAssessmentFields {
+  return {
+    workCategory: PROJECT_WORK_CATEGORY,
+    difficultyLevel: PROJECT_DIFFICULTY_LEVEL,
+    dueDate: normalizeIsoDate(project.endDate),
+    completedDate: normalizeIsoDate(project.completedDate),
+    delayCause: normalizeDelayCause(project.delayCause),
+    qualityScore: normalizeQualityScore(project.qualityScore),
+  };
+}
+
+export function assessmentForNonProject(input: {
+  activityDate?: string | null;
+  completedDate?: string | null;
+  status?: string | null;
+  priority?: string | null;
+  difficultyLevel?: string | null;
+  dueDate?: string | null;
+  delayCause?: string | null;
+  qualityScore?: number | null;
+}): WorkAssessmentFields {
+  const due =
+    normalizeIsoDate(input.dueDate) || normalizeIsoDate(input.activityDate);
+  const done = input.status === "done";
+  return {
+    workCategory: NON_PROJECT_WORK_CATEGORY,
+    difficultyLevel:
+      normalizeDifficultyLevel(input.difficultyLevel) ||
+      (input.priority
+        ? difficultyFromPriority(input.priority)
+        : NON_PROJECT_DIFFICULTY_LEVEL),
+    dueDate: due,
+    completedDate: done
+      ? normalizeIsoDate(input.completedDate) || due
+      : normalizeIsoDate(input.completedDate),
+    delayCause: normalizeDelayCause(input.delayCause),
+    qualityScore: normalizeQualityScore(input.qualityScore),
   };
 }
