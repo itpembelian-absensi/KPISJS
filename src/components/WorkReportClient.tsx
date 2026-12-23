@@ -27,6 +27,7 @@ import type {
   KpiActivity,
   KpiFunction,
   KpiProject,
+  KpiScoreIndicator,
   StaffMember,
 } from "@/lib/types";
 
@@ -42,7 +43,7 @@ function GroupTable({
         <span className="text-xs text-ink-muted">{group.rows.length} item</span>
       </div>
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[880px] text-left text-sm">
+        <table className="w-full min-w-[1040px] text-left text-sm">
           <thead>
             <tr className="border-b border-line text-xs text-ink-muted uppercase">
               {group.id.startsWith("pending") ? (
@@ -53,7 +54,8 @@ function GroupTable({
               <th className="px-3 py-2.5 font-medium">Status</th>
               <th className="px-3 py-2.5 font-medium">Tanggal</th>
               <th className="px-3 py-2.5 font-medium">PIC</th>
-              <th className="px-3 py-2.5 font-medium">Fungsi / Project</th>
+              <th className="px-3 py-2.5 font-medium">Project</th>
+              <th className="px-3 py-2.5 font-medium">Aturan skor KPI</th>
               <th className="px-3 py-2.5 font-medium">Lampiran</th>
             </tr>
           </thead>
@@ -61,7 +63,7 @@ function GroupTable({
             {group.rows.length === 0 ? (
               <tr>
                 <td
-                  colSpan={group.id.startsWith("pending") ? 8 : 7}
+                  colSpan={group.id.startsWith("pending") ? 10 : 9}
                   className="px-3 py-6 text-center text-ink-muted"
                 >
                   Tidak ada data di kelompok ini.
@@ -108,12 +110,10 @@ function GroupTable({
                   </td>
                   <td className="px-3 py-2.5 text-xs">{r.picLabel}</td>
                   <td className="px-3 py-2.5 text-xs text-ink-muted">
-                    {r.functionLabel}
-                    {r.kind === "activity" && r.projectLabel !== "—"
-                      ? ` · ${r.projectLabel}`
-                      : r.kind === "project"
-                        ? ` · ${r.projectLabel}`
-                        : ""}
+                    {r.projectLabel}
+                  </td>
+                  <td className="px-3 py-2.5 text-xs text-ink-muted">
+                    {r.scoreRuleLabel}
                   </td>
                   <td className="px-3 py-2.5">
                     {r.photoUrls.length === 0 && r.documents.length === 0 ? (
@@ -148,6 +148,7 @@ export function WorkReportClient({
   departments,
   staff,
   functions,
+  scoreIndicators,
   activities,
   projects,
   lockedDepartmentId,
@@ -157,6 +158,7 @@ export function WorkReportClient({
   departments: Department[];
   staff: StaffMember[];
   functions: KpiFunction[];
+  scoreIndicators: KpiScoreIndicator[];
   activities: KpiActivity[];
   projects: KpiProject[];
   lockedDepartmentId?: string | null;
@@ -195,8 +197,9 @@ export function WorkReportClient({
         departments,
         staff,
         functions,
+        scoreIndicators,
       ),
-    [scopedActivities, scopedProjects, departments, staff, functions],
+    [scopedActivities, scopedProjects, departments, staff, functions, scoreIndicators],
   );
 
   const activeActs = useMemo(

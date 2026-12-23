@@ -9,6 +9,7 @@ import type {
   KpiActivity,
   KpiFunction,
   KpiProject,
+  KpiScoreIndicator,
   StaffMember,
 } from "./types";
 
@@ -153,6 +154,7 @@ export function buildActivityReportGroups(
   staff: StaffMember[],
   projects: KpiProject[],
   functions: KpiFunction[],
+  indicators: KpiScoreIndicator[] = [],
 ): ActivityReportGroup[] {
   if (activities.length === 0) {
     return [{ id: "non-project-berjalan", label: "Non proyek · Berjalan", rows: [] }];
@@ -175,6 +177,7 @@ export function buildActivityReportGroups(
             staff,
             projects,
             functions,
+            indicators,
           ),
         },
       ];
@@ -205,6 +208,7 @@ export function activityReportSheetRows(
     "PIC",
     "Fungsi KPI",
     "Project",
+    "Aturan skor KPI",
     "Departemen",
     "Foto",
     "Dokumen",
@@ -229,6 +233,7 @@ export function activityReportSheetRows(
         r.picLabel,
         r.functionLabel,
         r.projectLabel,
+        r.scoreRuleLabel === "—" ? "" : r.scoreRuleLabel,
         r.departmentLabel,
         r.photoUrls.length ? r.photoUrls.length : "",
         r.documents.length

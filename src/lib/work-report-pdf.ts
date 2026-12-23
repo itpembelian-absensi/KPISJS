@@ -115,6 +115,7 @@ export async function buildWorkReportPdf(input: {
             `PIC: ${row.picLabel}`,
             row.functionLabel !== "—" ? row.functionLabel : null,
             row.projectLabel !== "—" ? row.projectLabel : null,
+            row.scoreRuleLabel !== "—" ? row.scoreRuleLabel : null,
           ]
             .filter(Boolean)
             .join(" · "),

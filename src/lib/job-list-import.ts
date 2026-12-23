@@ -3,10 +3,13 @@ import {
   mapJobListProjectStatus,
   parseJobListWorkbook,
 } from "./job-list";
+import { resolveScoreRule } from "./activity-import";
+import { uniqueDepartmentScoreRules } from "./activity-score-metrics";
 import { listKpiProjects, upsertKpiProject } from "./kpi-ops";
+import { listKpiScoreIndicators } from "./kpi-score-ops";
 import { assessmentFromPriority } from "./work-kpi";
 import { usesJobListTiming } from "./staff-timing";
-import { getDepartment, listStaff } from "./store";
+import { getDepartment, listKpiFunctions, listStaff } from "./store";
 import type { KpiProject } from "./types";
 
 const MAX_BYTES = 5 * 1024 * 1024;
@@ -72,6 +75,11 @@ export function importProjectsFromJobList(
     null;
 
   const existing = listKpiProjects(department.id);
+  const functions = listKpiFunctions(true, department.id);
+  const scoreRules = uniqueDepartmentScoreRules(
+    listKpiScoreIndicators(department.id).filter((item) => item.active),
+  );
+  const warnings: string[] = [];
   const ready: Array<Parameters<typeof upsertKpiProject>[0]> = [];
   let skipped = 0;
   const seen = new Set<string>();
@@ -91,12 +99,20 @@ export function importProjectsFromJobList(
       continue;
     }
     seen.add(key);
+    const scoreRule = resolveScoreRule(
+      scoreRules,
+      functions,
+      row.scoreRuleName,
+      warnings,
+    );
     ready.push({
       title: row.title,
       departmentId: department.id,
       description: row.notes,
       status: mapJobListProjectStatus(row.statusRaw),
       ownerStaffId: owner?.id ?? null,
+      kpiFunctionId: scoreRule?.kpiFunctionId ?? null,
+      scoreIndicatorId: scoreRule?.id ?? null,
       startDate: date,
       endDate: date,
       startTime: row.startTime,
@@ -135,7 +151,7 @@ export function importProjectsFromJobList(
       }
       return saved;
     })();
-    return { projects, skipped, warnings: [] };
+    return { projects, skipped, warnings };
   } catch (err) {
     const message = err instanceof Error ? err.message : "Gagal menyimpan project";
     return { projects: [], skipped, warnings: [], error: message };

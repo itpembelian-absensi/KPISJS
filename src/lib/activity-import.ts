@@ -19,7 +19,10 @@ import {
   parseJobListWorkbook,
 } from "./job-list";
 import { usesJobListTiming } from "./staff-timing";
+import { uniqueDepartmentScoreRules } from "./activity-score-metrics";
+import { listKpiScoreIndicators } from "./kpi-score-ops";
 import { assessmentFromPriority, assessmentFromProject } from "./work-kpi";
+import { scoreRuleDisplayLabel } from "./work-report";
 import { getDepartment, listKpiFunctions, listStaff } from "./store";
 import {
   activityCompanyName,
@@ -35,6 +38,7 @@ import type {
   KpiActivityStatus,
   KpiFunction,
   KpiProject,
+  KpiScoreIndicator,
   StaffMember,
 } from "./types";
 
@@ -65,6 +69,7 @@ type Col =
   | "pic"
   | "fn"
   | "project"
+  | "scoreRule"
   | "date";
 
 const FREQUENCIES: KpiActivityFrequency[] = ["daily", "weekly", "monthly"];
@@ -161,6 +166,7 @@ function columnKey(header: string): Col | null {
   if (h.includes("alasan")) return "reason";
   if (h.startsWith("sumber")) return "source";
   if (h === "pic" || h.startsWith("pic ") || h.includes("penanggung")) return "pic";
+  if (h.includes("aturan skor") || h.includes("skor kpi")) return "scoreRule";
   if (h.includes("fungsi")) return "fn";
   if (h.includes("project")) return "project";
   if (h === "tanggal" || h === "date") return "date";
@@ -226,7 +232,7 @@ function fallbackStatus(section: Section): KpiActivityStatus {
 
 function isIgnoredSheet(name: string): boolean {
   const s = norm(name);
-  return s.includes("petunjuk") || s.includes("panduan");
+  return s.includes("petunjuk") || s.includes("panduan") || s.includes("daftar");
 }
 
 function isPlaceholder(value: string): boolean {
@@ -268,6 +274,7 @@ type Draft = {
   assigneeName: string;
   functionName: string;
   projectName: string;
+  scoreRuleName: string;
   collaboratorNames?: string;
   startTime?: string;
   endTime?: string;
@@ -578,6 +585,7 @@ export function parseActivityGrid(
       assigneeName: detail.nama,
       functionName: "",
       projectName: "",
+      scoreRuleName: "",
       detail,
     });
     reportTitle = null;
@@ -725,6 +733,8 @@ export function parseActivityGrid(
         (columns.pic != null ? cells[columns.pic] ?? "" : "") || personName,
       functionName: columns.fn != null ? cells[columns.fn] ?? "" : "",
       projectName: columns.project != null ? cells[columns.project] ?? "" : "",
+      scoreRuleName:
+        columns.scoreRule != null ? cells[columns.scoreRule] ?? "" : "",
       collaboratorNames:
         columns.collab != null ? cells[columns.collab] ?? "" : "",
     });
@@ -1067,7 +1077,8 @@ function importJobListActivities(
     activityDate: row.date,
     assigneeName: named?.name || timingStaff?.name || "",
     functionName: "",
-    projectName: "",
+    projectName: row.projectName,
+    scoreRuleName: row.scoreRuleName,
     startTime: row.startTime,
     endTime: row.endTime,
     priority: row.priority,
@@ -1142,6 +1153,9 @@ function saveActivityDrafts(
   );
   const functions = listKpiFunctions(true, department.id);
   const projects = listKpiProjects(department.id);
+  const scoreRules = uniqueDepartmentScoreRules(
+    listKpiScoreIndicators(department.id).filter((item) => item.active),
+  );
   const byKey = new Map<string, KpiActivity>();
   for (const item of listKpiActivities(department.id)) {
     byKey.set(
@@ -1177,6 +1191,12 @@ function saveActivityDrafts(
         : null);
     const kpiFunction = resolveFunction(functions, draft.functionName, warnings);
     const project = resolveProject(projects, draft.projectName, warnings);
+    const scoreRule = resolveScoreRule(
+      scoreRules,
+      functions,
+      draft.scoreRuleName,
+      warnings,
+    );
     const collaboratorStaffIds = project
       ? (project.collaboratorStaffIds ?? []).filter(
           (id) => id !== (assignee?.id ?? null),
@@ -1224,8 +1244,12 @@ function saveActivityDrafts(
             status: draft.status,
           })),
       assigneeStaffId: assignee?.id ?? null,
-      kpiFunctionId: project ? project.kpiFunctionId : (kpiFunction?.id ?? null),
-      scoreIndicatorId: project ? project.scoreIndicatorId : null,
+      kpiFunctionId: project
+        ? project.kpiFunctionId
+        : (kpiFunction?.id ?? scoreRule?.kpiFunctionId ?? null),
+      scoreIndicatorId: project
+        ? project.scoreIndicatorId || scoreRule?.id || null
+        : (scoreRule?.id ?? null),
       projectId: project?.id ?? null,
       ...(collaboratorStaffIds.length > 0 || !previous
         ? { collaboratorStaffIds }
@@ -1380,13 +1404,86 @@ function resolveProject(
   return found;
 }
 
+function scoreRuleKeys(
+  indicator: KpiScoreIndicator,
+  functions: KpiFunction[],
+): string[] {
+  const fn = functions.find((item) => item.id === indicator.kpiFunctionId);
+  const code = indicator.config.code?.trim() || "";
+  const label = scoreRuleDisplayLabel(indicator.id, [indicator], functions);
+  const keys = [indicator.name, label];
+  if (code) {
+    keys.push(code, `${code} ${indicator.name}`, `${code} · ${indicator.name}`);
+  }
+  if (fn) keys.push(`${fn.name} ${indicator.name}`);
+  return keys.map((item) => norm(item)).filter(Boolean);
+}
+
+function matchScoreRule(
+  indicators: KpiScoreIndicator[],
+  functions: KpiFunction[],
+  raw: string,
+): KpiScoreIndicator | null {
+  const needle = norm(raw);
+  if (!needle) return null;
+  const exact = indicators.filter((item) =>
+    scoreRuleKeys(item, functions).some((key) => key === needle),
+  );
+  if (exact.length === 1) return exact[0];
+  if (exact.length > 1) {
+    const wide = exact.filter((item) => !item.jabatanId);
+    return wide[0] ?? exact[0];
+  }
+  const partial = indicators.filter((item) =>
+    scoreRuleKeys(item, functions).some(
+      (key) => key.includes(needle) || needle.includes(key),
+    ),
+  );
+  if (partial.length === 1) return partial[0];
+  return null;
+}
+
+export function resolveScoreRule(
+  indicators: KpiScoreIndicator[],
+  functions: KpiFunction[],
+  name: string,
+  warnings: string[],
+): KpiScoreIndicator | null {
+  if (!name.trim()) return null;
+  const found = matchScoreRule(indicators, functions, name);
+  if (!found && !warnings.some((item) => item.includes(name))) {
+    warnings.push(`Aturan skor KPI "${name}" tidak dikenali, dikosongkan.`);
+  }
+  return found;
+}
+
 function aoa(rows: string[][]): XLSX.WorkSheet {
   return XLSX.utils.aoa_to_sheet(rows);
+}
+
+export function departmentTemplateLookup(departmentId: string) {
+  const functions = listKpiFunctions(true, departmentId);
+  const indicators = uniqueDepartmentScoreRules(
+    listKpiScoreIndicators(departmentId).filter((item) => item.active),
+  );
+  return {
+    projects: listKpiProjects(departmentId).map((project) => ({
+      code: project.code,
+      title: project.title,
+    })),
+    scoreRules: indicators.map((item) =>
+      scoreRuleDisplayLabel(item.id, indicators, functions),
+    ),
+  };
 }
 
 export function buildActivityImportTemplate(
   kind: ActivityTemplateKind,
   variant: "default" | "wisnu" = "default",
+  lookup?: {
+    projects?: Array<{ code: string; title: string }>;
+    scoreRules?: string[];
+  },
 ): Buffer {
   const wb = XLSX.utils.book_new();
   if (kind === "it" && variant === "wisnu") {
@@ -1404,7 +1501,29 @@ export function buildActivityImportTemplate(
     XLSX.utils.book_append_sheet(wb, aoa(genericRows()), "Kegiatan");
   }
   XLSX.utils.book_append_sheet(wb, aoa(guideRows(kind)), "Petunjuk");
+  const lookupRows = templateLookupRows(lookup);
+  if (lookupRows.length > 1) {
+    XLSX.utils.book_append_sheet(wb, aoa(lookupRows), "Daftar");
+  }
   return XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer;
+}
+
+function templateLookupRows(lookup?: {
+  projects?: Array<{ code: string; title: string }>;
+  scoreRules?: string[];
+}): string[][] {
+  const projects = lookup?.projects ?? [];
+  const scoreRules = lookup?.scoreRules ?? [];
+  const rows: string[][] = [["Project", "Aturan skor KPI"]];
+  const count = Math.max(projects.length, scoreRules.length);
+  for (let index = 0; index < count; index += 1) {
+    const project = projects[index];
+    rows.push([
+      project ? `${project.code} — ${project.title}` : "",
+      scoreRules[index] ?? "",
+    ]);
+  }
+  return rows;
 }
 
 export function templateFilename(
@@ -1429,10 +1548,10 @@ function itRows(): string[][] {
   return [
     ["Activity Daily"],
     ["Date", ""],
-    ["No", "Activity", "Company", "Status", "Remarks"],
-    ...blank(8, 5),
+    ["No", "Activity", "Company", "Status", "Remarks", "Project", "Aturan skor KPI"],
+    ...blank(8, 7),
     ["Pekerjaan Pending"],
-    ...blank(8, 5),
+    ...blank(8, 7),
   ];
 }
 
@@ -1441,10 +1560,19 @@ function wisnuItRows(): string[][] {
   return [
     ["Activity Daily Divisi IT"],
     ["Date", ""],
-    ["No", "Activity", "Company", "Kerjasama Dept Lain", "Status", "Remarks"],
-    ...blank(12, 6),
+    [
+      "No",
+      "Activity",
+      "Company",
+      "Kerjasama Dept Lain",
+      "Status",
+      "Remarks",
+      "Project",
+      "Aturan skor KPI",
+    ],
+    ...blank(12, 8),
     ["Pekerjaan Pending"],
-    ...blank(8, 6),
+    ...blank(8, 8),
   ];
 }
 
@@ -1463,8 +1591,10 @@ function salesVisitRows(): string[][] {
       "Status Saat Ini",
       "Hasil / Respon Customer",
       "Next Action",
+      "Project",
+      "Aturan skor KPI",
     ],
-    ...Array.from({ length: 8 }, () => ["", "", "Visit", "", "", "", ""]),
+    ...Array.from({ length: 8 }, () => ["", "", "Visit", "", "", "", "", "", ""]),
   ];
 }
 
@@ -1472,8 +1602,17 @@ function dealRows(nameLabel: string): string[][] {
   return [
     ["C. DEAL / PO YANG DIDAPAT"],
     [nameLabel, "", "Tanggal", ""],
-    ["No", "Nama Customer", "Area", "Produk Terjual", "Qty", "Omset (Rp)"],
-    ...blank(6, 6),
+    [
+      "No",
+      "Nama Customer",
+      "Area",
+      "Produk Terjual",
+      "Qty",
+      "Omset (Rp)",
+      "Project",
+      "Aturan skor KPI",
+    ],
+    ...blank(6, 8),
   ];
 }
 
@@ -1502,8 +1641,10 @@ function marketingContactRows(): string[][] {
       "Status Saat Ini",
       "Hasil / Respon Customer",
       "Next Action",
+      "Project",
+      "Aturan skor KPI",
     ],
-    ...Array.from({ length: 10 }, () => ["", "", "", "", "", ""]),
+    ...Array.from({ length: 10 }, () => ["", "", "", "", "", "", "", ""]),
   ];
 }
 
@@ -1533,9 +1674,10 @@ function genericRows(): string[][] {
       "PIC",
       "Fungsi KPI",
       "Project",
+      "Aturan skor KPI",
       "Perusahaan",
     ],
-    ...Array.from({ length: 12 }, () => ["", "", "", "", "", "", "", ""]),
+    ...Array.from({ length: 12 }, () => ["", "", "", "", "", "", "", "", ""]),
   ];
 }
 
@@ -1544,8 +1686,10 @@ function guideRows(kind: ActivityTemplateKind): string[][] {
     "Kolom yang tidak dipakai boleh dikosongkan.",
     "Baris tanpa judul atau nama customer diabaikan.",
     "Status boleh Done/Selesai, Pending/Berjalan, atau Batal. Kosong = mengikuti bagian (pending, rencana, atau deal).",
-    "Foto, dokumen, fungsi KPI, project, dan PIC boleh kosong.",
-    "PIC, fungsi, dan project diisi nama yang sudah ada di departemen. Jika tidak ketemu, kegiatan tetap masuk tanpa tautan itu.",
+    "Foto, dokumen, fungsi KPI, project, aturan skor KPI, dan PIC boleh kosong.",
+    "PIC, fungsi, project, dan aturan skor KPI diisi nama yang sudah ada di departemen. Jika tidak ketemu, kegiatan tetap masuk tanpa tautan itu.",
+    "Kolom Project diisi kode atau judul project. Jika terisi, kegiatan masuk sebagai Proyek dan aturan skor mengikuti project.",
+    "Kolom Aturan skor KPI diisi nama aturan departemen. Dipakai jika kegiatan Non proyek, atau jika project belum punya aturan.",
     "Mengunggah file yang sama dua kali tidak membuat kegiatan dobel.",
   ];
   if (kind === "it") {
@@ -1565,7 +1709,7 @@ function guideRows(kind: ActivityTemplateKind): string[][] {
     );
   } else {
     lines.push(
-      "Template umum: wajib isi Judul. Detail, status, tanggal, PIC, fungsi, project, dan perusahaan boleh kosong.",
+      "Template umum: wajib isi Judul. Detail, status, tanggal, PIC, fungsi, project, aturan skor KPI, dan perusahaan boleh kosong.",
     );
   }
   return lines.map((line) => [line]);

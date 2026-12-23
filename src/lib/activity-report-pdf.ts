@@ -66,7 +66,7 @@ function reportColumns(includeTime: boolean): TableColumn[] {
   };
   const title: TableColumn = {
     label: "Kegiatan",
-    width: includeTime ? 100 : 108,
+    width: includeTime ? 88 : 96,
     value: (row) => row.title,
   };
   const entity: TableColumn = {
@@ -76,7 +76,7 @@ function reportColumns(includeTime: boolean): TableColumn[] {
   };
   const remark: TableColumn = {
     label: "Remark / Deskripsi",
-    width: includeTime ? 100 : 128,
+    width: includeTime ? 88 : 108,
     value: (row) => row.remarkLabel,
   };
   const status: TableColumn = {
@@ -96,11 +96,23 @@ function reportColumns(includeTime: boolean): TableColumn[] {
   };
   const pic: TableColumn = {
     label: "PIC",
-    width: includeTime ? 85 : 97,
+    width: includeTime ? 62 : 70,
     value: (row) => row.picLabel,
   };
-  if (!includeTime) return [no, title, entity, remark, status, date, pic];
-  return [no, date, time, title, entity, remark, status, pic];
+  const project: TableColumn = {
+    label: "Project",
+    width: includeTime ? 78 : 86,
+    value: (row) => row.projectLabel,
+  };
+  const scoreRule: TableColumn = {
+    label: "Aturan skor KPI",
+    width: includeTime ? 92 : 100,
+    value: (row) => row.scoreRuleLabel,
+  };
+  if (!includeTime) {
+    return [no, title, entity, remark, status, date, pic, project, scoreRule];
+  }
+  return [no, date, time, title, entity, remark, status, pic, project, scoreRule];
 }
 
 function tableWidth(columns: TableColumn[]) {
@@ -190,7 +202,8 @@ export async function buildActivityReportPdf(input: {
 }): Promise<Buffer> {
   const doc = new PDFDocument({
     size: "A4",
-    margin: 40,
+    layout: "landscape",
+    margin: 28,
     info: {
       Title: "Laporan Kegiatan",
       Author: input.companyName || "SJS IT Systems",

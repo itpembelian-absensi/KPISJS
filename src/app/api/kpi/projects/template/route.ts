@@ -4,6 +4,7 @@ import {
   canViewDepartmentKpi,
   SESSION_COOKIE,
 } from "@/lib/auth";
+import { departmentTemplateLookup } from "@/lib/activity-import";
 import { buildJobListTemplate } from "@/lib/job-list";
 import { usesJobListTiming } from "@/lib/staff-timing";
 import { getDepartment, getStaff, getUserBySessionToken } from "@/lib/store";
@@ -37,10 +38,12 @@ export async function GET(req: NextRequest) {
       { status: 400 },
     );
   }
+  const lookup = departmentTemplateLookup(department.id);
   const buffer = buildJobListTemplate({
     kind: "project",
     departmentName: department.name,
     personName: staff?.name || user.name,
+    scoreRules: lookup.scoreRules,
   });
   return new NextResponse(new Uint8Array(buffer), {
     status: 200,

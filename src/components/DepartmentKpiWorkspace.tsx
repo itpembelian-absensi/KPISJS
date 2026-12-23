@@ -3450,6 +3450,7 @@ export function DepartmentKpiWorkspace({
                       <th>Status</th>
                       {printProjectsUseTiming ? null : <th>Tanggal</th>}
                       <th>PIC</th>
+                      <th>Aturan skor KPI</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -3479,6 +3480,11 @@ export function DepartmentKpiWorkspace({
                           </td>
                         )}
                         <td>{staffName(project.ownerStaffId)}</td>
+                        <td>
+                          {project.scoreIndicatorId
+                            ? scoreRuleLabel(project.scoreIndicatorId)
+                            : "—"}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -4159,12 +4165,14 @@ export function DepartmentKpiWorkspace({
                             <col className="w-[12%]" />
                           </>
                         ) : null}
-                        <col className="w-[18%]" />
-                        <col className="w-[9%]" />
-                        <col className="w-[20%]" />
-                        <col className="w-[9%]" />
-                        {printUsesTiming ? null : <col className="w-[11%]" />}
-                        <col className="w-[16%]" />
+                        <col className="w-[14%]" />
+                        <col className="w-[8%]" />
+                        <col className="w-[14%]" />
+                        <col className="w-[8%]" />
+                        {printUsesTiming ? null : <col className="w-[9%]" />}
+                        <col className="w-[12%]" />
+                        <col className="w-[12%]" />
+                        <col className="w-[14%]" />
                       </colgroup>
                       <thead>
                         <tr>
@@ -4181,6 +4189,8 @@ export function DepartmentKpiWorkspace({
                           <th>Status</th>
                           {printUsesTiming ? null : <th>Tanggal</th>}
                           <th>PIC</th>
+                          <th>Project</th>
+                          <th>Aturan skor KPI</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -4242,6 +4252,28 @@ export function DepartmentKpiWorkspace({
                               {collaboratorLabel(a.collaboratorStaffIds)
                                 ? ` · ${collaboratorLabel(a.collaboratorStaffIds)}`
                                 : ""}
+                            </td>
+                            <td>
+                              {(() => {
+                                const project = a.projectId
+                                  ? projects.find((item) => item.id === a.projectId)
+                                  : null;
+                                return project
+                                  ? `${project.code} — ${project.title}`
+                                  : "—";
+                              })()}
+                            </td>
+                            <td>
+                              {a.scoreIndicatorId
+                                ? scoreRuleLabel(a.scoreIndicatorId)
+                                : (() => {
+                                    const project = a.projectId
+                                      ? projects.find((item) => item.id === a.projectId)
+                                      : null;
+                                    return project?.scoreIndicatorId
+                                      ? scoreRuleLabel(project.scoreIndicatorId)
+                                      : "—";
+                                  })()}
                             </td>
                           </tr>
                         ))}

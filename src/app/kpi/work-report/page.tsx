@@ -6,6 +6,7 @@ import {
   currentReportMonth,
 } from "@/lib/report-period";
 import { listKpiActivities, listKpiProjects } from "@/lib/kpi-ops";
+import { listKpiScoreIndicators } from "@/lib/kpi-score-ops";
 import { requireMenu } from "@/lib/session";
 import {
   listDepartments,
@@ -75,6 +76,7 @@ export default async function WorkReportPage() {
         departments={departments}
         staff={listStaff(true)}
         functions={listKpiFunctions()}
+        scoreIndicators={listKpiScoreIndicators()}
         activities={activities}
         projects={projects}
         lockedDepartmentId={lockedDepartmentId}

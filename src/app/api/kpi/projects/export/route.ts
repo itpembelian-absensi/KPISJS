@@ -9,10 +9,12 @@ import {
 import { parseActivityExportDate } from "@/lib/activity-report";
 import { buildProjectJobListReport } from "@/lib/job-list";
 import { listKpiProjects } from "@/lib/kpi-ops";
+import { listKpiScoreIndicators } from "@/lib/kpi-score-ops";
 import { usesJobListTiming } from "@/lib/staff-timing";
 import {
   getDepartment,
   getUserBySessionToken,
+  listKpiFunctions,
   listStaff,
 } from "@/lib/store";
 
@@ -92,6 +94,8 @@ export async function GET(req: NextRequest) {
   const buffer = buildProjectJobListReport({
     projects,
     staff,
+    functions: listKpiFunctions(),
+    indicators: listKpiScoreIndicators(departmentId),
     departmentName: department?.name || "Accounting",
     personName: targetStaff?.name || user.name,
   });

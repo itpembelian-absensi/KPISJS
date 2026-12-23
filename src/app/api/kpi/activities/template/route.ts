@@ -7,6 +7,7 @@ import {
 import {
   activityTemplateKind,
   buildActivityImportTemplate,
+  departmentTemplateLookup,
   templateFilename,
 } from "@/lib/activity-import";
 import { buildJobListTemplate } from "@/lib/job-list";
@@ -36,11 +37,14 @@ export async function GET(req: NextRequest) {
   }
   const staffId = req.nextUrl.searchParams.get("staffId") || user.staffId || "";
   const staff = staffId ? getStaff(staffId) : null;
+  const lookup = departmentTemplateLookup(department.id);
   if (usesJobListTiming(staff, staff ? null : user)) {
     const buffer = buildJobListTemplate({
       kind: "kegiatan",
       departmentName: department.name,
       personName: staff?.name || user.name,
+      projects: lookup.projects,
+      scoreRules: lookup.scoreRules,
     });
     return new NextResponse(new Uint8Array(buffer), {
       status: 200,
@@ -57,7 +61,7 @@ export async function GET(req: NextRequest) {
     kind === "it" && user.username?.trim().toLowerCase() === "wisnu"
       ? "wisnu"
       : "default";
-  const buffer = buildActivityImportTemplate(kind, variant);
+  const buffer = buildActivityImportTemplate(kind, variant, lookup);
   return new NextResponse(new Uint8Array(buffer), {
     status: 200,
     headers: {

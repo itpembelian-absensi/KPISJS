@@ -6,6 +6,7 @@ import {
   SESSION_COOKIE,
 } from "@/lib/auth";
 import { listKpiActivities, listKpiProjects } from "@/lib/kpi-ops";
+import { listKpiScoreIndicators } from "@/lib/kpi-score-ops";
 import {
   getUserBySessionToken,
   listDepartments,
@@ -65,12 +66,16 @@ export async function GET(req: NextRequest) {
   const departments = listDepartments(true);
   const staff = listStaff(true);
   const functions = listKpiFunctions();
+  const indicators = listKpiScoreIndicators(
+    departmentId === "all" ? undefined : departmentId,
+  );
   const groups = buildWorkReportGroups(
     activities,
     projects,
     departments,
     staff,
     functions,
+    indicators,
   );
 
   const periodText = periodLabel(period);
@@ -119,6 +124,7 @@ export async function GET(req: NextRequest) {
         "PIC",
         "Fungsi KPI",
         "Project",
+        "Aturan skor KPI",
         "Foto",
         "Dokumen",
       ],
@@ -133,6 +139,7 @@ export async function GET(req: NextRequest) {
         r.picLabel,
         r.functionLabel,
         r.projectLabel,
+        r.scoreRuleLabel === "—" ? "" : r.scoreRuleLabel,
         r.photoUrls.length ? r.photoUrls.length : "",
         r.documents.length
           ? r.documents.map((d) => d.name).join("; ")

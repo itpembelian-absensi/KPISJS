@@ -7,6 +7,7 @@ import type {
   KpiActivityFrequency,
   KpiFunction,
   KpiProject,
+  KpiScoreIndicator,
   StaffMember,
 } from "./types";
 
@@ -118,6 +119,7 @@ export type WorkReportRow = {
   picLabel: string;
   functionLabel: string;
   projectLabel: string;
+  scoreRuleLabel: string;
   remarkLabel: string;
   companyLabel: string;
   detailHref: string;
@@ -174,12 +176,26 @@ function staffLabel(staff: StaffMember[], id: string | null) {
   return s ? s.name : "—";
 }
 
+export function scoreRuleDisplayLabel(
+  indicatorId: string | null | undefined,
+  indicators: KpiScoreIndicator[],
+  functions: KpiFunction[],
+) {
+  if (!indicatorId) return "—";
+  const indicator = indicators.find((item) => item.id === indicatorId);
+  if (!indicator) return "—";
+  const fn = functions.find((item) => item.id === indicator.kpiFunctionId);
+  const code = indicator.config.code ? `${indicator.config.code} · ` : "";
+  return `${fn?.name ?? "Fungsi"} — ${code}${indicator.name}`;
+}
+
 export function buildActivityRows(
   activities: KpiActivity[],
   departments: Department[],
   staff: StaffMember[],
   projects: KpiProject[],
   functions: KpiFunction[],
+  indicators: KpiScoreIndicator[] = [],
 ): WorkReportRow[] {
   return activities.map((a) => {
     const fn = a.kpiFunctionId
@@ -189,6 +205,7 @@ export function buildActivityRows(
       ? projects.find((p) => p.id === a.projectId)
       : null;
     const date = a.activityDate || a.createdAt.slice(0, 10);
+    const scoreId = a.scoreIndicatorId || project?.scoreIndicatorId || null;
     return {
       kind: "activity",
       id: a.id,
@@ -206,6 +223,7 @@ export function buildActivityRows(
       picLabel: staffLabel(staff, a.assigneeStaffId),
       functionLabel: fn?.name ?? "—",
       projectLabel: project ? `${project.code} — ${project.title}` : "—",
+      scoreRuleLabel: scoreRuleDisplayLabel(scoreId, indicators, functions),
       remarkLabel: activityRemarkLabel(a.description || ""),
       companyLabel: activityCompanyName(a.description || "") || "—",
       detailHref: `/kpi/activities/${a.id}`,
@@ -220,6 +238,7 @@ export function buildProjectRows(
   departments: Department[],
   staff: StaffMember[],
   functions: KpiFunction[],
+  indicators: KpiScoreIndicator[] = [],
 ): WorkReportRow[] {
   return projects.map((p) => {
     const fn = p.kpiFunctionId
@@ -242,6 +261,11 @@ export function buildProjectRows(
       picLabel: staffLabel(staff, p.ownerStaffId),
       functionLabel: fn?.name ?? "—",
       projectLabel: p.code,
+      scoreRuleLabel: scoreRuleDisplayLabel(
+        p.scoreIndicatorId,
+        indicators,
+        functions,
+      ),
       remarkLabel: activityRemarkLabel(p.description || ""),
       companyLabel: activityCompanyName(p.description || "") || "—",
       detailHref: `/kpi/projects/${p.id}`,
@@ -275,6 +299,7 @@ export function buildWorkReportGroups(
   departments: Department[],
   staff: StaffMember[],
   functions: KpiFunction[],
+  indicators: KpiScoreIndicator[] = [],
 ): WorkReportGroup[] {
   const activeActs = activities.filter((a) => a.status !== "cancelled");
   const pendingActs = activities.filter((a) => isActivityPending(a.status));
@@ -305,12 +330,19 @@ export function buildWorkReportGroups(
             staff,
             projects,
             functions,
+            indicators,
           ),
         })),
         {
           id: "pending-projects",
           label: "Pending · Project",
-          rows: buildProjectRows(pendingProjs, departments, staff, functions),
+          rows: buildProjectRows(
+            pendingProjs,
+            departments,
+            staff,
+            functions,
+            indicators,
+          ),
         },
       ].filter((group) => group.rows.length > 0);
     }
@@ -327,6 +359,7 @@ export function buildWorkReportGroups(
           staff,
           projects,
           functions,
+          indicators,
         ),
       }))
       .filter((group) => group.rows.length > 0);
@@ -369,6 +402,7 @@ export function workReportSheetRows(
     "PIC",
     "Fungsi KPI",
     "Project",
+    "Aturan skor KPI",
     "Foto",
     "Dokumen",
   ];
@@ -379,6 +413,7 @@ export function workReportSheetRows(
         g.label,
         "—",
         "(kosong)",
+        "",
         "",
         "",
         "",
@@ -405,6 +440,7 @@ export function workReportSheetRows(
         r.picLabel,
         r.functionLabel,
         r.projectLabel,
+        r.scoreRuleLabel === "—" ? "" : r.scoreRuleLabel,
         r.photoUrls.length ? r.photoUrls.length : "",
         r.documents.length
           ? r.documents.map((d) => d.name).join("; ")

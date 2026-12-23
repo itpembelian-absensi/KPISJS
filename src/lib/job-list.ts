@@ -7,7 +7,14 @@ import {
   parseJobListDate,
   parseTimeRange,
 } from "./staff-timing";
-import type { KpiActivity, KpiProject, StaffMember } from "./types";
+import { scoreRuleDisplayLabel } from "./work-report";
+import type {
+  KpiActivity,
+  KpiFunction,
+  KpiProject,
+  KpiScoreIndicator,
+  StaffMember,
+} from "./types";
 
 export type JobListKind = "kegiatan" | "project";
 
@@ -20,6 +27,8 @@ export type JobListRow = {
   priority: string;
   statusRaw: string;
   notes: string;
+  projectName: string;
+  scoreRuleName: string;
   date: string | null;
   personName: string;
 };
@@ -109,6 +118,8 @@ export function parseJobListGrid(rows: string[][]): {
     priority: number;
     status: number;
     notes: number;
+    project: number;
+    scoreRule: number;
   } | null = null;
   const parsed: JobListRow[] = [];
 
@@ -153,6 +164,11 @@ export function parseJobListGrid(rows: string[][]): {
             value.includes("keterangan") ||
             value === "deskripsi",
         ),
+        project: headerIndex(cells, (value) => value.includes("project")),
+        scoreRule: headerIndex(
+          cells,
+          (value) => value.includes("aturan skor") || value.includes("skor kpi"),
+        ),
       };
       continue;
     }
@@ -169,6 +185,8 @@ export function parseJobListGrid(rows: string[][]): {
       priority: columns.priority >= 0 ? normalizePriority(cells[columns.priority] ?? "") : "",
       statusRaw: columns.status >= 0 ? cells[columns.status] ?? "" : "",
       notes: columns.notes >= 0 ? cells[columns.notes] ?? "" : "",
+      projectName: columns.project >= 0 ? cells[columns.project] ?? "" : "",
+      scoreRuleName: columns.scoreRule >= 0 ? cells[columns.scoreRule] ?? "" : "",
       date,
       personName,
     });
@@ -219,7 +237,7 @@ export function parseJobListWorkbook(buffer: Buffer): {
   let date: string | null = null;
   let personName = "";
   for (const name of workbook.SheetNames) {
-    if (norm(name).includes("petunjuk")) continue;
+    if (norm(name).includes("petunjuk") || norm(name).includes("daftar")) continue;
     const parsed = parseJobListGrid(sheetRows(workbook.Sheets[name]));
     rows.push(...parsed.rows);
     date = date ?? parsed.date;
@@ -228,33 +246,58 @@ export function parseJobListWorkbook(buffer: Buffer): {
   return { rows, date, personName };
 }
 
-function blankRows(count: number): string[][] {
-  return Array.from({ length: count }, (_, index) => [
-    String(index + 1),
-    "",
-    "",
-    "",
-    "",
-    "",
-    "",
-  ]);
+function blankRows(count: number, width: number): string[][] {
+  return Array.from({ length: count }, (_, index) => {
+    const row = Array.from({ length: width }, () => "");
+    row[0] = String(index + 1);
+    return row;
+  });
+}
+
+function jobListHeaders(kind: JobListKind): string[] {
+  if (kind === "project") {
+    return [
+      "No",
+      "Waktu",
+      "Aktivitas / Tugas",
+      "Unit",
+      "Prioritas",
+      "Status",
+      "Aturan skor KPI",
+      "Catatan / Next Step",
+    ];
+  }
+  return [
+    "No",
+    "Waktu",
+    "Aktivitas / Tugas",
+    "Unit",
+    "Prioritas",
+    "Status",
+    "Project",
+    "Aturan skor KPI",
+    "Catatan / Next Step",
+  ];
 }
 
 export function buildJobListTemplate(input: {
   kind: JobListKind;
   departmentName: string;
   personName: string;
+  projects?: Array<{ code: string; title: string }>;
+  scoreRules?: string[];
 }): Buffer {
   const title =
     input.kind === "project"
       ? `Rencana Kerja Divisi ${input.departmentName}`
       : `Activity Daily Divisi ${input.departmentName}`;
+  const headers = jobListHeaders(input.kind);
   const rows: string[][] = [
     [title],
     ["Date", ""],
     [],
-    ["No", "Waktu", "Aktivitas / Tugas", "Unit", "Prioritas", "Status", "Catatan / Next Step"],
-    ...blankRows(10),
+    headers,
+    ...blankRows(10, headers.length),
     [],
     ["", "Demikian Job List per Tgl"],
     ["", "Terimakasih,"],
@@ -262,17 +305,36 @@ export function buildJobListTemplate(input: {
   ];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), "Job List");
-  XLSX.utils.book_append_sheet(
-    wb,
-    XLSX.utils.aoa_to_sheet([
-      ["Isi kolom Waktu seperti 09.00 – 09.30."],
-      ["Prioritas: Rendah, Sedang, atau Tinggi."],
-      ["Status: Done, On Progress, Direncanakan, atau Batal."],
-      ["Tanggal diisi di baris Date, contoh 19 Desember 2026."],
-      ["Baris tanpa aktivitas diabaikan. Unggah ulang file yang sama tidak membuat data dobel."],
-    ]),
-    "Petunjuk",
-  );
+  const guide = [
+    ["Isi kolom Waktu seperti 09.00 – 09.30."],
+    ["Prioritas: Rendah, Sedang, atau Tinggi."],
+    ["Status: Done, On Progress, Direncanakan, atau Batal."],
+    ["Tanggal diisi di baris Date, contoh 19 Desember 2026."],
+    ["Baris tanpa aktivitas diabaikan. Unggah ulang file yang sama tidak membuat data dobel."],
+    [
+      "Aturan skor KPI diisi nama aturan yang sudah ada di departemen. Jika kegiatan ditautkan ke project, aturan mengikuti project.",
+    ],
+  ];
+  if (input.kind === "kegiatan") {
+    guide.push([
+      "Kolom Project diisi kode atau judul project yang sudah ada. Kosong = kegiatan Non proyek.",
+    ]);
+  }
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(guide), "Petunjuk");
+  const lookup: string[][] = [["Project", "Aturan skor KPI"]];
+  const projects = input.projects ?? [];
+  const scoreRules = input.scoreRules ?? [];
+  const lookupCount = Math.max(projects.length, scoreRules.length);
+  for (let index = 0; index < lookupCount; index += 1) {
+    const project = projects[index];
+    lookup.push([
+      project ? `${project.code} — ${project.title}` : "",
+      scoreRules[index] ?? "",
+    ]);
+  }
+  if (lookupCount > 0) {
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(lookup), "Daftar");
+  }
   return XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer;
 }
 
@@ -288,17 +350,13 @@ function reportRows(
     priority: string;
     status: string;
     notes: string;
+    projectLabel?: string;
+    scoreRuleLabel?: string;
   }>,
+  kind: JobListKind = "kegiatan",
 ): string[][] {
-  const header = [
-    "No",
-    "Waktu",
-    "Aktivitas / Tugas",
-    "Unit",
-    "Prioritas",
-    "Status",
-    "Catatan / Next Step",
-  ];
+  const header = jobListHeaders(kind);
+  const emptyRow = header.map(() => "");
   const sections = [
     {
       label: "Berjalan",
@@ -318,21 +376,25 @@ function reportRows(
 
   const body: string[][] = [];
   if (sections.length === 0) {
-    body.push(header, ["", "", "(belum ada data)", "", "", "", ""]);
+    const empty = [...emptyRow];
+    empty[2] = "(belum ada data)";
+    body.push(header, empty);
   } else {
     for (const section of sections) {
       body.push([section.label], header);
       for (let index = 0; index < section.rows.length; index += 1) {
         const item = section.rows[index];
-        body.push([
+        const cells = [
           String(index + 1),
           formatTimeRange(item.startTime, item.endTime),
           item.title,
           item.unit,
           item.priority,
           jobListStatusLabel(item.status),
-          item.notes,
-        ]);
+        ];
+        if (kind === "kegiatan") cells.push(item.projectLabel || "");
+        cells.push(item.scoreRuleLabel || "", item.notes);
+        body.push(cells);
       }
       body.push([]);
     }
@@ -365,6 +427,9 @@ function uniqueSheet(used: Set<string>, raw: string): string {
 export function buildActivityJobListReport(input: {
   activities: KpiActivity[];
   staff: StaffMember[];
+  projects?: KpiProject[];
+  functions?: KpiFunction[];
+  indicators?: KpiScoreIndicator[];
   departmentName: string;
   personName: string;
 }): Buffer {
@@ -407,15 +472,31 @@ export function buildActivityJobListReport(input: {
           `Activity Daily Divisi ${input.departmentName}`,
           formatJobListDate(date),
           owner,
-          items.map((item) => ({
-            startTime: item.startTime,
-            endTime: item.endTime,
-            title: item.title,
-            unit: item.unit,
-            priority: item.priority,
-            status: item.status,
-            notes: item.description,
-          })),
+          items.map((item) => {
+            const project = item.projectId
+              ? (input.projects ?? []).find((row) => row.id === item.projectId)
+              : null;
+            const scoreId = item.scoreIndicatorId || project?.scoreIndicatorId || null;
+            return {
+              startTime: item.startTime,
+              endTime: item.endTime,
+              title: item.title,
+              unit: item.unit,
+              priority: item.priority,
+              status: item.status,
+              notes: item.description,
+              projectLabel: project ? `${project.code} — ${project.title}` : "",
+              scoreRuleLabel: (() => {
+                const label = scoreRuleDisplayLabel(
+                  scoreId,
+                  input.indicators ?? [],
+                  input.functions ?? [],
+                );
+                return label === "—" ? "" : label;
+              })(),
+            };
+          }),
+          "kegiatan",
         ),
       ),
       uniqueSheet(used, date),
@@ -427,6 +508,8 @@ export function buildActivityJobListReport(input: {
 export function buildProjectJobListReport(input: {
   projects: KpiProject[];
   staff: StaffMember[];
+  functions?: KpiFunction[];
+  indicators?: KpiScoreIndicator[];
   departmentName: string;
   personName: string;
 }): Buffer {
@@ -449,6 +532,7 @@ export function buildProjectJobListReport(input: {
           "",
           input.personName,
           [],
+          "project",
         ),
       ),
       "Job List",
@@ -469,15 +553,24 @@ export function buildProjectJobListReport(input: {
           `Rencana Kerja Divisi ${input.departmentName}`,
           formatJobListDate(date),
           owner,
-          items.map((item) => ({
-            startTime: item.startTime,
-            endTime: item.endTime,
-            title: item.title,
-            unit: item.unit,
-            priority: item.priority,
-            status: item.status,
-            notes: item.description,
-          })),
+          items.map((item) => {
+            const label = scoreRuleDisplayLabel(
+              item.scoreIndicatorId,
+              input.indicators ?? [],
+              input.functions ?? [],
+            );
+            return {
+              startTime: item.startTime,
+              endTime: item.endTime,
+              title: item.title,
+              unit: item.unit,
+              priority: item.priority,
+              status: item.status,
+              notes: item.description,
+              scoreRuleLabel: label === "—" ? "" : label,
+            };
+          }),
+          "project",
         ),
       ),
       uniqueSheet(used, date),

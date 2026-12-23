@@ -22,6 +22,7 @@ import { getCompanyName } from "@/lib/branding";
 import { buildActivityJobListReport } from "@/lib/job-list";
 import { usesJobListTiming } from "@/lib/staff-timing";
 import { listKpiActivities, listKpiProjects } from "@/lib/kpi-ops";
+import { listKpiScoreIndicators } from "@/lib/kpi-score-ops";
 import {
   getUserBySessionToken,
   listDepartments,
@@ -131,12 +132,14 @@ export async function GET(req: NextRequest) {
   const projects = listKpiProjects(departmentId);
   const departments = listDepartments(true);
   const functions = listKpiFunctions();
+  const indicators = listKpiScoreIndicators(departmentId);
   const groups = buildActivityReportGroups(
     activities,
     departments,
     staff,
     projects,
     functions,
+    indicators,
   );
 
   const deptText = departmentLabel(departmentId, departments);
@@ -165,6 +168,9 @@ export async function GET(req: NextRequest) {
     const buffer = buildActivityJobListReport({
       activities,
       staff,
+      projects,
+      functions,
+      indicators,
       departmentName: department?.name || deptText,
       personName: employeeName,
     });
@@ -256,6 +262,7 @@ export async function GET(req: NextRequest) {
         "PIC",
         "Fungsi KPI",
         "Project",
+        "Aturan skor KPI",
         "Foto",
         "Dokumen",
       ],
@@ -277,13 +284,14 @@ export async function GET(req: NextRequest) {
             r.picLabel,
             r.functionLabel,
             r.projectLabel,
+            r.scoreRuleLabel === "—" ? "" : r.scoreRuleLabel,
             r.photoUrls.length ? r.photoUrls.length : "",
             r.documents.length
               ? r.documents.map((d) => d.name).join("; ")
               : "",
           ];
           })
-        : [["", "(belum ada kegiatan)", "", "", "", "", "", "", "", "", "", "", "", ""]]),
+        : [["", "(belum ada kegiatan)", "", "", "", "", "", "", "", "", "", "", "", "", ""]]),
     ];
     XLSX.utils.book_append_sheet(
       wb,

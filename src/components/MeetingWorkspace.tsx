@@ -980,9 +980,34 @@ export function MeetingWorkspace({
 
   async function save(e: FormEvent) {
     e.preventDefault();
+    const filledItems = items.filter((item) => item.topic.trim());
+    const creating = !editingId;
+    if (creating && filledItems.length === 0) {
+      setError("Isi topik pembahasan.");
+      return;
+    }
+    const picIds = Array.from(
+      new Set(filledItems.flatMap((item) => item.ownerStaffIds.filter(Boolean))),
+    );
+    const resolvedAttendees = creating
+      ? attendeeStaffIds.length > 0
+        ? attendeeStaffIds
+        : picIds
+      : attendeeStaffIds;
+    if (creating && resolvedAttendees.length === 0) {
+      setError("Pilih karyawan yang hadir atau penanggung jawab.");
+      return;
+    }
+    const resolvedTitle = creating
+      ? filledItems
+          .map((item) => item.topic.trim())
+          .join(" · ")
+          .slice(0, 180)
+      : title;
+    const resolvedDate = creating ? meetingDate || today : meetingDate;
     const chosenDepartments = Array.from(
       new Set(
-        attendeeStaffIds
+        resolvedAttendees
           .map((id) => staff.find((person) => person.id === id)?.departmentId || "")
           .filter(Boolean),
       ),
@@ -1019,12 +1044,12 @@ export function MeetingWorkspace({
         body: JSON.stringify({
           id: editingId,
           departmentIds: chosenDepartments,
-          title,
-          meetingDate,
-          meetingTime,
-          attendeeStaffIds,
-          externalAttendees,
-          summary,
+          title: resolvedTitle,
+          meetingDate: resolvedDate,
+          meetingTime: creating ? "" : meetingTime,
+          attendeeStaffIds: resolvedAttendees,
+          externalAttendees: creating ? "" : externalAttendees,
+          summary: creating ? "" : summary,
           items: [
             ...items
               .filter((item) => item.topic.trim())
@@ -1036,7 +1061,7 @@ export function MeetingWorkspace({
                 departmentIds: item.departmentIds,
                 ownerStaffIds: item.ownerStaffIds,
                 ownerName: item.ownerName,
-                startDate: item.startDate || meetingDate,
+                startDate: item.startDate || resolvedDate,
                 dueDate: item.dueDate,
                 projectId: item.linkProject ? item.projectId : "",
                 status: item.status,
@@ -1071,8 +1096,8 @@ export function MeetingWorkspace({
       for (const meeting of saved) {
         if (meeting?.id) upsertMeeting(meeting);
       }
-      setMessage("Notulen tersimpan.");
-      setWeekAnchor(meetingDate);
+      setMessage("Pembahasan tersimpan.");
+      setWeekAnchor(resolvedDate);
       setView("week");
       closeForm();
     } catch {
@@ -1523,7 +1548,7 @@ export function MeetingWorkspace({
               onClick={openNew}
               className="rounded-xl bg-brand px-4 py-2 text-sm font-medium text-white"
             >
-              Notulen baru
+              Pembahasan
             </button>
           </div>
         </div>
@@ -1574,10 +1599,12 @@ export function MeetingWorkspace({
               {viewingId ? "← Kembali ke notulen" : "← Kembali ke daftar"}
             </button>
             <h2 className="mt-1 font-semibold">
-              {editingId ? "Edit notulen" : "Notulen baru"}
+              {editingId ? "Edit notulen" : "Pembahasan"}
             </h2>
           </div>
         </div>
+          {editingId ? (
+          <>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="text-sm sm:col-span-2">
               <span className="text-xs text-ink-muted">Judul</span>
@@ -1697,6 +1724,77 @@ export function MeetingWorkspace({
               className="mt-1 w-full rounded-xl border border-line bg-bg-elevated px-3 py-2"
             />
           </label>
+          </>
+          ) : null}
+
+          {!editingId ? (
+            <div className="text-sm">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-ink-muted">Karyawan yang hadir</span>
+                <span className="text-[11px] text-ink-muted">
+                  {attendeeStaffIds.length} karyawan
+                </span>
+              </div>
+              <input
+                value={attendeeQuery}
+                onChange={(e) => setAttendeeQuery(e.target.value)}
+                placeholder="Cari karyawan"
+                className="mt-1 w-full rounded-lg border border-line bg-bg-elevated px-3 py-2 text-sm"
+              />
+              <div className="mt-2 max-h-36 space-y-1.5 overflow-y-auto rounded-lg border border-line bg-bg-elevated px-3 py-2">
+                {staff.length > 0 ? (
+                  <label className="flex items-center gap-2 font-medium">
+                    <input
+                      type="checkbox"
+                      checked={
+                        attendeeStaffIds.length === staff.length && staff.length > 0
+                      }
+                      onChange={(e) =>
+                        setAttendeeStaffIds(
+                          e.target.checked ? staff.map((person) => person.id) : [],
+                        )
+                      }
+                    />
+                    Semua karyawan
+                  </label>
+                ) : null}
+                {visibleStaff.length === 0 ? (
+                  <p className="text-xs text-ink-muted">Karyawan tidak ditemukan.</p>
+                ) : (
+                  visibleStaff.map((person) => {
+                    const dept = departments.find(
+                      (item) => item.id === person.departmentId,
+                    );
+                    return (
+                      <label key={person.id} className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={attendeeStaffIds.includes(person.id)}
+                          onChange={(e) =>
+                            setAttendeeStaffIds((prev) =>
+                              e.target.checked
+                                ? [...prev, person.id]
+                                : prev.filter((id) => id !== person.id),
+                            )
+                          }
+                        />
+                        <span>
+                          {person.name}
+                          {dept ? (
+                            <span className="text-ink-muted"> · {dept.code}</span>
+                          ) : null}
+                        </span>
+                      </label>
+                    );
+                  })
+                )}
+              </div>
+              <p className="mt-1 text-[11px] text-ink-muted">
+                Centang karyawan yang hadir, atau pilih Semua karyawan. Pencarian
+                hanya menyaring daftar; pilihan yang sudah dicentang tetap tersimpan.
+              </p>
+            </div>
+          ) : null}
 
           {continued.length > 0 ? (
           <div className="space-y-2">
@@ -1804,7 +1902,7 @@ export function MeetingWorkspace({
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <p className="text-sm font-medium">
-                Bahasan baru
+                {editingId ? "Bahasan baru" : "Pembahasan"}
               </p>
               <div className="flex items-center gap-2">
                 <button
@@ -1915,6 +2013,45 @@ export function MeetingWorkspace({
                     className="mt-1 w-full rounded-lg border border-line bg-bg-elevated px-3 py-2 text-sm"
                   />
                   <div className="mt-2 max-h-36 space-y-1.5 overflow-y-auto rounded-lg border border-line bg-bg-elevated px-3 py-2">
+                    {ownerOptions.length > 0 ? (
+                      <label className="flex items-center gap-2 font-medium">
+                        <input
+                          type="checkbox"
+                          checked={
+                            item.ownerStaffIds.length === ownerOptions.length &&
+                            ownerOptions.length > 0
+                          }
+                          onChange={(e) => {
+                            const nextIds = e.target.checked
+                              ? ownerOptions.map((person) => person.id)
+                              : [];
+                            const names = nextIds
+                              .map(
+                                (id) =>
+                                  ownerOptions.find((row) => row.id === id)?.name,
+                              )
+                              .filter((name): name is string => Boolean(name))
+                              .join(", ");
+                            setItems((prev) =>
+                              prev.map((row) =>
+                                row.key === item.key
+                                  ? {
+                                      ...row,
+                                      ownerStaffIds: nextIds,
+                                      ownerName: names,
+                                      departmentIds: departmentIdsFromStaffIds(
+                                        nextIds,
+                                        ownerOptions,
+                                      ),
+                                    }
+                                  : row,
+                              ),
+                            );
+                          }}
+                        />
+                        Semua karyawan
+                      </label>
+                    ) : null}
                     {ownerOptions
                       .filter((person) => {
                         const needle = (ownerQueryByKey[item.key] || "")
@@ -1976,8 +2113,8 @@ export function MeetingWorkspace({
                       })}
                   </div>
                   <p className="mt-1 text-[11px] text-ink-muted">
-                    Bisa pilih lebih dari satu karyawan. Departemen mengikuti
-                    karyawan yang dipilih.
+                    Bisa pilih lebih dari satu karyawan, atau pilih Semua karyawan.
+                    Departemen mengikuti karyawan yang dipilih.
                     {item.ownerName ? ` Terpilih: ${item.ownerName}.` : ""}
                   </p>
                 </div>
@@ -2001,7 +2138,9 @@ export function MeetingWorkspace({
                     className="mt-1 w-full rounded-lg border border-line bg-bg-elevated px-3 py-2 text-sm"
                   />
                   <p className="mt-1 text-[11px] text-ink-muted">
-                    Kosongkan untuk memakai tanggal notulen.
+                    {editingId
+                      ? "Kosongkan untuk memakai tanggal notulen."
+                      : "Kosongkan untuk memakai hari ini."}
                   </p>
                 </label>
                 <label className="text-sm">
@@ -2072,7 +2211,11 @@ export function MeetingWorkspace({
               disabled={saving}
               className="rounded-xl bg-brand px-4 py-2 text-sm font-medium text-white disabled:opacity-60"
             >
-              {saving ? "Menyimpan..." : "Simpan notulen"}
+              {saving
+                ? "Menyimpan..."
+                : editingId
+                  ? "Simpan notulen"
+                  : "Simpan pembahasan"}
             </button>
             <button
               type="button"
@@ -3008,6 +3151,32 @@ function BahasanEditor({
           className="mt-1 w-full rounded-lg border border-line bg-bg-elevated px-3 py-2 text-sm"
         />
         <div className="mt-2 max-h-36 space-y-1.5 overflow-y-auto rounded-lg border border-line bg-bg-elevated px-3 py-2">
+          {people.length > 0 ? (
+            <label className="flex items-center gap-2 font-medium">
+              <input
+                type="checkbox"
+                checked={
+                  item.ownerStaffIds.length === people.length && people.length > 0
+                }
+                onChange={(e) => {
+                  const ownerStaffIds = e.target.checked
+                    ? people.map((person) => person.id)
+                    : [];
+                  const ownerName = ownerStaffIds
+                    .map((id) => people.find((row) => row.id === id)?.name)
+                    .filter((name): name is string => Boolean(name))
+                    .join(", ");
+                  setItem((row) => ({
+                    ...row,
+                    ownerStaffIds,
+                    ownerName,
+                    departmentIds: departmentIdsFromStaffIds(ownerStaffIds, people),
+                  }));
+                }}
+              />
+              Semua karyawan
+            </label>
+          ) : null}
           {visiblePeople.map((person) => {
             const dept = departments.find((row) => row.id === person.departmentId);
             return (
