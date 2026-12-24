@@ -215,11 +215,12 @@ const SCORE_SOURCE_META = {
   kegiatan: {
     mode: "otomatis" as const,
     label: "Otomatis · Kegiatan",
-    hint: "Dari status kegiatan yang dilink ke fungsi (selesai 100%, berjalan 50%)",
+    hint: "Dari status kegiatan yang dilink ke fungsi (selesai tepat waktu 100%, selesai lewat target 75%, berjalan 50%)",
     className: "bg-brand-soft text-brand-deep ring-1 ring-brand/25",
     formula: [
       "Skor fungsi = rata-rata nilai kegiatan yang dilink ke fungsi",
-      "Selesai = 100%",
+      "Selesai tepat waktu = 100%",
+      "Selesai lewat target = 75%",
       "Berjalan = 50%",
       "Lainnya / batal = 0% (PIC admin tidak dihitung)",
       "Kontribusi total = skor fungsi × bobot fungsi ÷ 100",
@@ -5162,7 +5163,7 @@ export function DepartmentKpiWorkspace({
                   <p className="mt-1 text-xs text-ink-muted">
                     {hasScoreRules
                       ? "Prioritas: capaian indikator (absensi, tiket, dan kegiatan otomatis) → penilaian manual → rata-rata kegiatan fungsi."
-                      : "Filter per departemen & karyawan. Penilaian manual dipakai jika ada; selain itu kegiatan (Selesai 100% · Berjalan 50%) / absensi."}{" "}
+                      : "Filter per departemen & karyawan. Penilaian manual dipakai jika ada; selain itu kegiatan (Selesai tepat waktu 100% · Selesai lewat target 75% · Berjalan 50%) / absensi."}{" "}
                     Skor sudah dihitung otomatis saat data berubah. Tombol ini
                     menghitung ulang sekarang jika ada perubahan yang belum masuk.
                   </p>
@@ -5296,7 +5297,7 @@ export function DepartmentKpiWorkspace({
                           ?.name || "karyawan"}
                   </p>
                   <p className="mt-0.5 text-[11px] text-ink-muted">
-                    Kegiatan yang menjadi PIC. Selesai 100%, berjalan 50%.
+                    Kegiatan yang menjadi PIC. Selesai tepat waktu 100%, selesai lewat target 75%, berjalan 50%.
                   </p>
                   {scoreActivityInfo.own.length === 0 ? (
                     <p className="mt-2 text-xs text-ink-muted">

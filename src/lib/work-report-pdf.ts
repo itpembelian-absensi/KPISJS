@@ -116,6 +116,7 @@ export async function buildWorkReportPdf(input: {
             row.functionLabel !== "—" ? row.functionLabel : null,
             row.projectLabel !== "—" ? row.projectLabel : null,
             row.scoreRuleLabel !== "—" ? row.scoreRuleLabel : null,
+            row.obtainedScore != null ? `Skor ${row.obtainedScore}` : null,
           ]
             .filter(Boolean)
             .join(" · "),

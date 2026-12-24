@@ -303,7 +303,7 @@ export function computeIndividualScore(input: {
 
     const list = staffActs.filter((a) => a.kpiFunctionId === fn.id);
     if (list.length > 0) {
-      const sum = list.reduce((s, a) => s + activityProgressOf(a.status), 0);
+      const sum = list.reduce((s, a) => s + activityProgressOf(a), 0);
       const pct = Math.round((sum / list.length) * 1000) / 10;
       return {
         functionId: fn.id,
@@ -412,6 +412,69 @@ export function buildIndividualScoreReport(input: {
         majuGroups: input.majuGroups,
       }),
     )
+    .sort((a, b) => {
+      const ao = a.overall ?? -1;
+      const bo = b.overall ?? -1;
+      if (bo !== ao) return bo - ao;
+      return a.staffName.localeCompare(b.staffName);
+    });
+}
+
+function averageScore(values: number[]): number | null {
+  if (values.length === 0) return null;
+  return Math.round((values.reduce((sum, value) => sum + value, 0) / values.length) * 10) / 10;
+}
+
+/** Rata-rata skor bulanan dalam satu periode 1 tahun. Bulan tanpa nilai tidak dihitung. */
+export function averageIndividualScoreRows(
+  monthlyRows: IndividualScoreRow[][],
+  periodLabel: string,
+): IndividualScoreRow[] {
+  const byStaff = new Map<string, IndividualScoreRow[]>();
+  for (const rows of monthlyRows) {
+    for (const row of rows) {
+      const list = byStaff.get(row.staffId) ?? [];
+      list.push(row);
+      byStaff.set(row.staffId, list);
+    }
+  }
+  return [...byStaff.values()]
+    .map((rows) => {
+      const first = rows[0];
+      const functionIds = [
+        ...new Set(rows.flatMap((row) => row.functions.map((fn) => fn.functionId))),
+      ];
+      const functions = functionIds.map((functionId) => {
+        const samples = rows
+          .map((row) => row.functions.find((fn) => fn.functionId === functionId))
+          .filter((fn): fn is IndividualFunctionScore => Boolean(fn));
+        const base = samples[0] ?? first.functions[0];
+        const scores = samples
+          .map((fn) => fn.score)
+          .filter((score): score is number => score != null);
+        const sources = [
+          ...new Set(samples.map((fn) => fn.source).filter((source) => source != null)),
+        ];
+        return {
+          functionId,
+          functionName: base?.functionName ?? "",
+          groupCode: base?.groupCode ?? "U",
+          weightPercent: base?.weightPercent ?? 0,
+          score: averageScore(scores),
+          source: sources.length === 1 ? sources[0] : null,
+        };
+      });
+      return {
+        ...first,
+        periodLabel,
+        functions,
+        overall: averageScore(
+          rows
+            .map((row) => row.overall)
+            .filter((score): score is number => score != null),
+        ),
+      };
+    })
     .sort((a, b) => {
       const ao = a.overall ?? -1;
       const bo = b.overall ?? -1;

@@ -1,3 +1,5 @@
+import { disciplinePeriodFromDate } from "./discipline-period";
+import { formatScore } from "./kpi-grade";
 import { formatReportMonth } from "./report-period";
 import { formatTimeRange } from "./staff-timing";
 import { isProjectNature } from "./work-kpi";
@@ -6,6 +8,7 @@ import type {
   KpiActivity,
   KpiActivityFrequency,
   KpiFunction,
+  KpiIndicatorActual,
   KpiProject,
   KpiScoreIndicator,
   StaffMember,
@@ -120,6 +123,8 @@ export type WorkReportRow = {
   functionLabel: string;
   projectLabel: string;
   scoreRuleLabel: string;
+  /** Skor KPI yang diperoleh PIC untuk aturan skor pada periode kegiatan. */
+  obtainedScore: number | null;
   remarkLabel: string;
   companyLabel: string;
   detailHref: string;
@@ -176,6 +181,43 @@ function staffLabel(staff: StaffMember[], id: string | null) {
   return s ? s.name : "—";
 }
 
+export function obtainedScoreLabel(score: number | null): string {
+  return score == null ? "—" : formatScore(score);
+}
+
+function scoreActualKey(
+  staffId: string,
+  periodLabel: string,
+  indicatorId: string,
+) {
+  return `${staffId}|${periodLabel}|${indicatorId}`;
+}
+
+export function buildScoreActualMap(actuals: KpiIndicatorActual[]) {
+  const map = new Map<string, number>();
+  for (const item of actuals) {
+    if (!item.staffId || !item.indicatorId || !item.periodLabel) continue;
+    if (!Number.isFinite(item.computedScore)) continue;
+    map.set(
+      scoreActualKey(item.staffId, item.periodLabel, item.indicatorId),
+      item.computedScore,
+    );
+  }
+  return map;
+}
+
+function lookupObtainedScore(
+  scores: Map<string, number> | undefined,
+  staffId: string | null,
+  date: string,
+  indicatorId: string | null,
+): number | null {
+  if (!scores || !staffId || !indicatorId || !date) return null;
+  const period = disciplinePeriodFromDate(date);
+  const score = scores.get(scoreActualKey(staffId, period, indicatorId));
+  return score == null ? null : score;
+}
+
 export function scoreRuleDisplayLabel(
   indicatorId: string | null | undefined,
   indicators: KpiScoreIndicator[],
@@ -196,6 +238,7 @@ export function buildActivityRows(
   projects: KpiProject[],
   functions: KpiFunction[],
   indicators: KpiScoreIndicator[] = [],
+  scores?: Map<string, number>,
 ): WorkReportRow[] {
   return activities.map((a) => {
     const fn = a.kpiFunctionId
@@ -224,6 +267,12 @@ export function buildActivityRows(
       functionLabel: fn?.name ?? "—",
       projectLabel: project ? `${project.code} — ${project.title}` : "—",
       scoreRuleLabel: scoreRuleDisplayLabel(scoreId, indicators, functions),
+      obtainedScore: lookupObtainedScore(
+        scores,
+        a.assigneeStaffId,
+        date,
+        scoreId,
+      ),
       remarkLabel: activityRemarkLabel(a.description || ""),
       companyLabel: activityCompanyName(a.description || "") || "—",
       detailHref: `/kpi/activities/${a.id}`,
@@ -239,6 +288,7 @@ export function buildProjectRows(
   staff: StaffMember[],
   functions: KpiFunction[],
   indicators: KpiScoreIndicator[] = [],
+  scores?: Map<string, number>,
 ): WorkReportRow[] {
   return projects.map((p) => {
     const fn = p.kpiFunctionId
@@ -265,6 +315,12 @@ export function buildProjectRows(
         p.scoreIndicatorId,
         indicators,
         functions,
+      ),
+      obtainedScore: lookupObtainedScore(
+        scores,
+        p.ownerStaffId,
+        date,
+        p.scoreIndicatorId,
       ),
       remarkLabel: activityRemarkLabel(p.description || ""),
       companyLabel: activityCompanyName(p.description || "") || "—",
@@ -300,7 +356,9 @@ export function buildWorkReportGroups(
   staff: StaffMember[],
   functions: KpiFunction[],
   indicators: KpiScoreIndicator[] = [],
+  actuals: KpiIndicatorActual[] = [],
 ): WorkReportGroup[] {
+  const scores = buildScoreActualMap(actuals);
   const activeActs = activities.filter((a) => a.status !== "cancelled");
   const pendingActs = activities.filter((a) => isActivityPending(a.status));
   const pendingProjs = projects.filter((p) => isProjectPending(p.status));
@@ -331,6 +389,7 @@ export function buildWorkReportGroups(
             projects,
             functions,
             indicators,
+            scores,
           ),
         })),
         {
@@ -342,6 +401,7 @@ export function buildWorkReportGroups(
             staff,
             functions,
             indicators,
+            scores,
           ),
         },
       ].filter((group) => group.rows.length > 0);
@@ -360,6 +420,7 @@ export function buildWorkReportGroups(
           projects,
           functions,
           indicators,
+          scores,
         ),
       }))
       .filter((group) => group.rows.length > 0);
@@ -403,6 +464,7 @@ export function workReportSheetRows(
     "Fungsi KPI",
     "Project",
     "Aturan skor KPI",
+    "Skor",
     "Foto",
     "Dokumen",
   ];
@@ -413,6 +475,7 @@ export function workReportSheetRows(
         g.label,
         "—",
         "(kosong)",
+        "",
         "",
         "",
         "",
@@ -441,6 +504,7 @@ export function workReportSheetRows(
         r.functionLabel,
         r.projectLabel,
         r.scoreRuleLabel === "—" ? "" : r.scoreRuleLabel,
+        r.obtainedScore == null ? "" : r.obtainedScore,
         r.photoUrls.length ? r.photoUrls.length : "",
         r.documents.length
           ? r.documents.map((d) => d.name).join("; ")

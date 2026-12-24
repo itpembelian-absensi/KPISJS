@@ -171,7 +171,7 @@ export function AssessmentHistoryClient({
           <div>
             <h2 className="font-semibold">Skor otomatis (dari kegiatan)</h2>
             <p className="mt-1 text-xs text-ink-muted">
-              Selesai 100% · Dikerjakan 50% · Rencana 0%. Ini yang muncul di
+              Selesai tepat waktu 100% · Selesai lewat target 75% · Dikerjakan 50% · Rencana 0%. Ini yang muncul di
               tabel Penilaian &amp; Skor — bukan dari daftar manual di bawah.
             </p>
           </div>

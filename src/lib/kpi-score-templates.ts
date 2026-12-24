@@ -417,7 +417,7 @@ export const IT_SCORE_TEMPLATE: ScoreFunctionTemplate[] = [
       opIndicator("Backup Harian", "Keberhasilan backup harian", 100, 6, {
         weightPercent: 5,
         notes:
-          "Capaian = rata-rata kegiatan tertaut fungsi ini yang judulnya memuat backup/cadangan. Selesai 100% · Berjalan 50%.",
+          "Capaian = rata-rata kegiatan tertaut fungsi ini yang judulnya memuat backup/cadangan. Selesai tepat waktu 100% · Selesai lewat target 75% · Berjalan 50%.",
         dataSource: "activity",
       }),
     ],
@@ -509,7 +509,7 @@ export const IT_SCORE_TEMPLATE: ScoreFunctionTemplate[] = [
         1,
         {
           notes:
-            "Otomatis dari kegiatan tertaut fungsi ini (judul memuat backup/cadangan). Selesai 100% · Berjalan 50%.",
+            "Otomatis dari kegiatan tertaut fungsi ini (judul memuat backup/cadangan). Selesai tepat waktu 100% · Selesai lewat target 75% · Berjalan 50%.",
           dataSource: "activity",
         },
       ),
@@ -532,7 +532,7 @@ export const IT_SCORE_TEMPLATE: ScoreFunctionTemplate[] = [
         4,
         {
           notes:
-            "Otomatis dari kegiatan tertaut fungsi ini (judul memuat patch/hotfix). Selesai 100% · Berjalan 50%.",
+            "Otomatis dari kegiatan tertaut fungsi ini (judul memuat patch/hotfix). Selesai tepat waktu 100% · Selesai lewat target 75% · Berjalan 50%.",
           dataSource: "activity",
         },
       ),

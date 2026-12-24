@@ -3,8 +3,6 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { StatCard } from "@/components/StatCard";
-import { ActivityDocumentList } from "@/components/ActivityDocumentList";
-import { ActivityPhotoSlider } from "@/components/ActivityPhotoSlider";
 import {
   activityStats,
   buildWorkReportGroups,
@@ -27,9 +25,11 @@ import type {
   KpiActivity,
   KpiFunction,
   KpiProject,
+  KpiIndicatorActual,
   KpiScoreIndicator,
   StaffMember,
 } from "@/lib/types";
+import { formatScore } from "@/lib/kpi-grade";
 
 function GroupTable({
   group,
@@ -43,7 +43,7 @@ function GroupTable({
         <span className="text-xs text-ink-muted">{group.rows.length} item</span>
       </div>
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[1040px] text-left text-sm">
+        <table className="w-full min-w-[960px] text-left text-sm">
           <thead>
             <tr className="border-b border-line text-xs text-ink-muted uppercase">
               {group.id.startsWith("pending") ? (
@@ -56,7 +56,7 @@ function GroupTable({
               <th className="px-3 py-2.5 font-medium">PIC</th>
               <th className="px-3 py-2.5 font-medium">Project</th>
               <th className="px-3 py-2.5 font-medium">Aturan skor KPI</th>
-              <th className="px-3 py-2.5 font-medium">Lampiran</th>
+              <th className="px-3 py-2.5 font-medium">Skor</th>
             </tr>
           </thead>
           <tbody>
@@ -115,21 +115,11 @@ function GroupTable({
                   <td className="px-3 py-2.5 text-xs text-ink-muted">
                     {r.scoreRuleLabel}
                   </td>
-                  <td className="px-3 py-2.5">
-                    {r.photoUrls.length === 0 && r.documents.length === 0 ? (
-                      <span className="text-xs text-ink-muted">—</span>
+                  <td className="px-3 py-2.5 text-sm font-medium">
+                    {r.obtainedScore == null ? (
+                      <span className="font-normal text-ink-muted">—</span>
                     ) : (
-                      <div className="max-w-[220px] space-y-2">
-                        {r.photoUrls.length > 0 ? (
-                          <ActivityPhotoSlider
-                            photos={r.photoUrls}
-                            layout="thumbs"
-                          />
-                        ) : null}
-                        {r.documents.length > 0 ? (
-                          <ActivityDocumentList documents={r.documents} />
-                        ) : null}
-                      </div>
+                      formatScore(r.obtainedScore)
                     )}
                   </td>
                 </tr>
@@ -149,6 +139,7 @@ export function WorkReportClient({
   staff,
   functions,
   scoreIndicators,
+  scoreActuals,
   activities,
   projects,
   lockedDepartmentId,
@@ -159,6 +150,7 @@ export function WorkReportClient({
   staff: StaffMember[];
   functions: KpiFunction[];
   scoreIndicators: KpiScoreIndicator[];
+  scoreActuals: KpiIndicatorActual[];
   activities: KpiActivity[];
   projects: KpiProject[];
   lockedDepartmentId?: string | null;
@@ -198,8 +190,17 @@ export function WorkReportClient({
         staff,
         functions,
         scoreIndicators,
+        scoreActuals,
       ),
-    [scopedActivities, scopedProjects, departments, staff, functions, scoreIndicators],
+    [
+      scopedActivities,
+      scopedProjects,
+      departments,
+      staff,
+      functions,
+      scoreIndicators,
+      scoreActuals,
+    ],
   );
 
   const activeActs = useMemo(
@@ -312,7 +313,7 @@ export function WorkReportClient({
           Laporan pekerjaan terpadu · <strong>{periodText}</strong> ·{" "}
           <strong>{departmentText}</strong>
           . Sumber: semua kegiatan harian, mingguan, dan bulanan (kecuali batal).
-          Foto &amp; dokumen tampil di kolom Lampiran.
+          Foto dan dokumen dibuka di halaman detail kegiatan.
         </p>
 
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">

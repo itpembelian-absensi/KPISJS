@@ -6,6 +6,7 @@ import {
   currentReportMonth,
 } from "@/lib/report-period";
 import { listKpiActivities, listKpiProjects } from "@/lib/kpi-ops";
+import { listKpiIndicatorActuals } from "@/lib/kpi-indicator-actuals-ops";
 import { listKpiScoreIndicators } from "@/lib/kpi-score-ops";
 import { requireMenu } from "@/lib/session";
 import {
@@ -63,7 +64,7 @@ export default async function WorkReportPage() {
         <p className="mt-2 max-w-3xl text-sm text-ink-muted">
           Satu laporan terpadu dari semua jenis kegiatan (harian, mingguan,
           bulanan) plus pending kegiatan &amp; project. Foto dan dokumen
-          lampiran ditampilkan di kolom Lampiran. Bisa diexport ke Excel/PDF
+          lampiran dibuka di halaman detail kegiatan. Bisa diexport ke Excel/PDF
           atau dikirim ringkasannya lewat WhatsApp.
         </p>
       </div>
@@ -77,6 +78,7 @@ export default async function WorkReportPage() {
         staff={listStaff(true)}
         functions={listKpiFunctions()}
         scoreIndicators={listKpiScoreIndicators()}
+        scoreActuals={listKpiIndicatorActuals()}
         activities={activities}
         projects={projects}
         lockedDepartmentId={lockedDepartmentId}

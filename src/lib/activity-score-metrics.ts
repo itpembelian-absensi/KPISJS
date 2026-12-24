@@ -39,8 +39,19 @@ export type ActivityScoreMetrics = {
   done: number;
   inProgress: number;
   planned: number;
-  /** Rata-rata progress × 100 (Selesai 100, Berjalan 50) */
+  /** Rata-rata progress × 100 (Selesai tepat waktu 100, lewat target 75, Berjalan 50) */
   achievementPercent: number | null;
+}
+
+/** Nilai kegiatan selesai yang melewati target selesai. */
+export const ACTIVITY_LATE_DONE_PERCENT = 75;
+
+export const ACTIVITY_SCORE_SCALE_LABEL =
+  "Selesai tepat waktu 100% · Selesai lewat target 75% · Berjalan 50% · Lainnya 0%";
+
+function isoDay(value: string | null | undefined): string {
+  const day = (value || "").slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : "";
 };
 
 export function isActivitySourcedIndicator(
@@ -52,10 +63,20 @@ export function isActivitySourcedIndicator(
   );
 }
 
-export function activityProgressOf(status: string): number {
-  if (status === "done") return 1;
+export function activityProgressOf(
+  activity:
+    | string
+    | Pick<KpiActivity, "status" | "dueDate" | "completedDate" | "activityDate">,
+): number {
+  const status = typeof activity === "string" ? activity : activity.status;
   if (status === "in_progress") return 0.5;
-  return 0;
+  if (status !== "done") return 0;
+  if (typeof activity === "string") return 1;
+  const due = isoDay(activity.dueDate);
+  if (!due) return 1;
+  const finished = isoDay(activity.completedDate) || isoDay(activity.activityDate);
+  if (finished && finished > due) return ACTIVITY_LATE_DONE_PERCENT / 100;
+  return 1;
 }
 
 export function activityInScorePeriod(
@@ -526,7 +547,7 @@ export function computeActivityScoreMetrics(
       achievementPercent: null,
     };
   }
-  const sum = list.reduce((s, a) => s + activityProgressOf(a.status), 0);
+  const sum = list.reduce((s, a) => s + activityProgressOf(a), 0);
   return {
     total: list.length,
     done: list.filter((a) => a.status === "done").length,

@@ -107,6 +107,50 @@ export function formatDisciplinePeriodLabel(periodLabel: string): string {
   return `${formatIsoDateId(start)} – ${formatIsoDateId(end)}`;
 }
 
+const ANNUAL_PERIOD = /^year:(\d{4})$/;
+
+/** Nilai opsi periode 1 tahun yang berakhir 20 Desember tahun itu. */
+export function annualPeriodValue(year: number): string {
+  return `year:${year}`;
+}
+
+export function parseAnnualPeriodYear(periodLabel: string): number | null {
+  const match = ANNUAL_PERIOD.exec(periodLabel);
+  if (!match) return null;
+  const year = Number(match[1]);
+  return year >= 2000 && year <= 2100 ? year : null;
+}
+
+/** 21 Desember tahun sebelumnya sampai 20 Desember tahun akhir. */
+export function annualPeriodRange(year: number): { start: string; end: string } {
+  return {
+    start: `${year - 1}-12-21`,
+    end: `${year}-12-20`,
+  };
+}
+
+/** Tampilkan "1 tahun · 21 Des 2025 – 20 Des 2026" */
+export function formatAnnualPeriodLabel(year: number): string {
+  const { start, end } = annualPeriodRange(year);
+  return `1 tahun · ${formatIsoDateId(start)} – ${formatIsoDateId(end)}`;
+}
+
+export function formatScorePeriodLabel(periodLabel: string): string {
+  const year = parseAnnualPeriodYear(periodLabel);
+  if (year != null) return formatAnnualPeriodLabel(year);
+  return formatDisciplinePeriodLabel(periodLabel);
+}
+
+/** Tahun akhir untuk opsi 1 tahun, dari label periode bulanan. */
+export function annualPeriodYears(monthLabels: string[]): number[] {
+  const years = new Set<number>();
+  for (const label of monthLabels) {
+    if (!/^\d{4}-\d{2}$/.test(label)) continue;
+    years.add(Number(label.slice(0, 4)));
+  }
+  return [...years].sort((a, b) => b - a);
+}
+
 export type DisciplineDeleteUnit = "day" | "week" | "month" | "period";
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;

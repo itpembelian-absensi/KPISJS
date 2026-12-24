@@ -6,6 +6,7 @@ import {
   SESSION_COOKIE,
 } from "@/lib/auth";
 import { listKpiActivities, listKpiProjects } from "@/lib/kpi-ops";
+import { listKpiIndicatorActuals } from "@/lib/kpi-indicator-actuals-ops";
 import { listKpiScoreIndicators } from "@/lib/kpi-score-ops";
 import {
   getUserBySessionToken,
@@ -76,6 +77,7 @@ export async function GET(req: NextRequest) {
     staff,
     functions,
     indicators,
+    listKpiIndicatorActuals(),
   );
 
   const periodText = periodLabel(period);
@@ -125,6 +127,7 @@ export async function GET(req: NextRequest) {
         "Fungsi KPI",
         "Project",
         "Aturan skor KPI",
+        "Skor",
         "Foto",
         "Dokumen",
       ],
@@ -140,6 +143,7 @@ export async function GET(req: NextRequest) {
         r.functionLabel,
         r.projectLabel,
         r.scoreRuleLabel === "—" ? "" : r.scoreRuleLabel,
+        r.obtainedScore == null ? "" : r.obtainedScore,
         r.photoUrls.length ? r.photoUrls.length : "",
         r.documents.length
           ? r.documents.map((d) => d.name).join("; ")

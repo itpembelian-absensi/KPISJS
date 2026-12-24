@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
+import { ACTIVITY_SCORE_SCALE_LABEL } from "@/lib/activity-score-metrics";
 import {
   DAILY_REPORT_SCALE_LABEL,
   LATENESS_SCALE_LABEL,
@@ -89,10 +90,16 @@ export function ScoreGuideClient({
               1. Fungsi biasa (Kegiatan)
             </p>
             <ul className="mt-2 space-y-1 text-sm text-ink">
-              <li>Selesai = 100%</li>
+              <li>Selesai tepat waktu = 100%</li>
+              <li>Selesai lewat target = 75%</li>
               <li>Berjalan = 50%</li>
               <li>Lainnya = 0%</li>
             </ul>
+            <p className="mt-2 text-xs text-ink-muted">
+              Target memakai kolom Target selesai. Jika tanggal selesai aktual
+              melewati target, nilai kegiatan selesai menjadi 75%. Jika target
+              tidak diisi, selesai tetap 100%.
+            </p>
             <p className="mt-2 text-xs text-ink-muted">
               Skor fungsi = rata-rata nilai kegiatan yang di-link ke fungsi itu
               (kegiatan batal &amp; PIC admin tidak dihitung). Indikator dengan
@@ -201,7 +208,7 @@ export function ScoreGuideClient({
                         <td className="px-4 py-3 text-xs text-ink-muted">
                             {disc
                             ? "Rata-rata 4 komponen (25%). Keterlambatan dan laporan harian memakai skala realisasi. Pelanggaran diisi di Master Absensi. Periode 21–20."
-                            : "Rata-rata capaian kegiatan tertaut fungsi ini (Selesai 100% · Berjalan 50%)."}
+                            : `Rata-rata capaian kegiatan tertaut fungsi ini (${ACTIVITY_SCORE_SCALE_LABEL}).`}
                         </td>
                         <td className="px-4 py-3 text-xs text-ink-muted">
                           {f.focus || "—"}

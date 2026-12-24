@@ -8,6 +8,7 @@ import {
   METRIC_TYPE_LABEL,
   resolveIndicatorDataSource,
 } from "./kpi-score-templates";
+import { ACTIVITY_SCORE_SCALE_LABEL } from "./activity-score-metrics";
 import { majuGroup, type MajuGroup } from "./kpi-maju";
 import type { KpiFunction, KpiScoreIndicator } from "./types";
 
@@ -80,7 +81,7 @@ function indicatorFormulaLine(ind: KpiScoreIndicator): string {
     else if (/repeat/.test(n)) how = "% tiket non-repeat → skor skala";
   } else if (source === "activity") {
     how =
-      "rata-rata kegiatan tertaut (Selesai 100% · Berjalan 50%) sesuai kata kunci judul";
+      `rata-rata kegiatan tertaut (${ACTIVITY_SCORE_SCALE_LABEL}) sesuai kata kunci judul`;
   }
 
   const bandHint = bands ? ` (${bands})` : "";
@@ -153,10 +154,11 @@ export function buildFunctionScoreFormula(input: {
 
   if (source === "kegiatan" || activeInds.length === 0) {
     return {
-      summary: "Dari kegiatan tertaut: Selesai 100%, Berjalan 50%.",
+      summary: `Dari kegiatan tertaut: ${ACTIVITY_SCORE_SCALE_LABEL}.`,
       lines: [
         "Skor fungsi = rata-rata nilai kegiatan yang dilink ke fungsi",
-        "Selesai = 100% · Berjalan = 50% · Lainnya/batal = 0% (PIC admin tidak dihitung)",
+        `${ACTIVITY_SCORE_SCALE_LABEL} (PIC admin tidak dihitung)`,
+        "Selesai lewat target dihitung jika Target selesai terisi dan tanggal selesai aktual melewati target",
         contrib,
       ],
     };
