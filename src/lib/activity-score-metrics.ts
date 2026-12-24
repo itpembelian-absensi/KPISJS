@@ -81,6 +81,207 @@ function indicatorSearchTerms(indicator: KpiScoreIndicator): string[] {
   return [...terms];
 }
 
+const SUGGEST_STOPWORDS = new Set([
+  ...STOPWORDS,
+  "target",
+  "bukti",
+  "semua",
+  "lebih",
+  "jam",
+  "kerja",
+  "hari",
+  "pertama",
+  "terakhir",
+  "kondisi",
+  "terbaru",
+  "masalah",
+  "sama",
+  "diberikan",
+  "tanpa",
+  "pada",
+  "oleh",
+  "akan",
+  "sudah",
+  "belum",
+  "tidak",
+  "ada",
+  "ini",
+  "itu",
+  "rencana",
+  "judul",
+  "detail",
+  "deskripsi",
+  "kegiatan",
+  "activity",
+  "divisi",
+  "pemohon",
+  "sebelum",
+  "paling",
+  "lambat",
+  "karena",
+  "atas",
+  "tim",
+  "kategori",
+  "dikerjakan",
+  "bersama",
+  "siap",
+  "baru",
+  "keluar",
+  "masuk",
+  "dicabut",
+  "menerima",
+  "menyerahkan",
+  "tercatat",
+  "terdokumentasi",
+  "pengecekan",
+  "sukses",
+  "uji",
+  "bulanan",
+  "selesai",
+  "tugas",
+  "it",
+]);
+
+const SUGGEST_GROUPS = [
+  ["backup", "cadangan", "restore", "bkp"],
+  ["cctv"],
+  ["tiket", "ticket", "helpdesk"],
+  ["sla"],
+  ["repeat", "ulang"],
+  [
+    "proyek",
+    "project",
+    "erp",
+    "website",
+    "aplikasi",
+    "dashboard",
+    "integrasi",
+    "milestone",
+  ],
+  ["uat", "signoff", "golive"],
+  ["maintenance", "perawatan", "maintain"],
+  ["aset", "asset", "inventaris", "hardware"],
+  ["onboarding", "offboarding"],
+  ["improvement", "inovasi", "digitalisasi", "otomatisasi"],
+  ["uptime", "downtime"],
+  ["sop"],
+  ["akses", "approval"],
+  ["insiden", "security"],
+  ["kepuasan", "satisfaction"],
+  ["respons", "response", "respon"],
+];
+
+function suggestTokens(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/sign-off/g, "signoff")
+    .replace(/go-live/g, "golive")
+    .split(/[^a-z0-9]+/i)
+    .filter((token) => token.length >= 3 && !SUGGEST_STOPWORDS.has(token));
+}
+
+function suggestGroupHits(queryTokens: string[], hayTokens: string[]): number {
+  const query = new Set(queryTokens);
+  const hay = new Set(hayTokens);
+  let hits = 0;
+  for (const group of SUGGEST_GROUPS) {
+    if (group.some((item) => query.has(item)) && group.some((item) => hay.has(item))) {
+      hits += 1;
+    }
+  }
+  return hits;
+}
+
+function scoreRuleSuggestion(
+  query: string,
+  indicator: KpiScoreIndicator,
+): number {
+  const queryTokens = suggestTokens(query);
+  if (queryTokens.length === 0) return 0;
+  const nameTokens = suggestTokens(indicator.name);
+  const descTokens = suggestTokens(indicator.description || "");
+  const querySet = new Set(queryTokens);
+  const nameSet = new Set(nameTokens);
+  let nameHits = 0;
+  for (const token of nameSet) {
+    if (querySet.has(token)) nameHits += 1;
+  }
+  let descHits = 0;
+  for (const token of new Set(descTokens)) {
+    if (querySet.has(token) && !nameSet.has(token)) descHits += 1;
+  }
+  const phrase = query.toLowerCase().trim();
+  const phraseHit =
+    phrase.length >= 8 && indicator.name.toLowerCase().includes(phrase) ? 1 : 0;
+  return (
+    nameHits * 10 +
+    descHits * 3 +
+    suggestGroupHits(queryTokens, [...nameTokens, ...descTokens]) * 8 +
+    phraseHit * 20
+  );
+}
+
+function canSuggestScoreRule(indicator: KpiScoreIndicator): boolean {
+  const source = resolveIndicatorDataSource(
+    indicator.metricType,
+    indicator.config,
+  );
+  return source !== "attendance" && source !== "wa_report" && source !== "meeting";
+}
+
+function sameSuggestedScoreRule(
+  a: KpiScoreIndicator,
+  b: KpiScoreIndicator,
+): boolean {
+  if (a.name.trim().toLowerCase() === b.name.trim().toLowerCase()) return true;
+  const left = suggestTokens(a.name)[0];
+  const right = suggestTokens(b.name)[0];
+  return Boolean(left && right && left === right && left.length >= 6);
+}
+
+function preferSuggestedScoreRule(
+  next: KpiScoreIndicator,
+  current: KpiScoreIndicator,
+  jabatanId?: string | null,
+): boolean {
+  if (jabatanId) {
+    const nextOwn = next.jabatanId === jabatanId;
+    const currentOwn = current.jabatanId === jabatanId;
+    if (nextOwn !== currentOwn) return nextOwn;
+  }
+  return preferDepartmentScoreRule(next, current);
+}
+
+/** Pilih aturan skor dari judul dan deskripsi. Kosong jika tidak ada yang cukup jelas. */
+export function suggestScoreRuleFromText(
+  text: string,
+  indicators: KpiScoreIndicator[],
+  jabatanId?: string | null,
+): KpiScoreIndicator | null {
+  const query = text.trim();
+  if (!query) return null;
+  const ranked = uniqueDepartmentScoreRules(
+    indicators.filter((indicator) => indicator.active && canSuggestScoreRule(indicator)),
+  )
+    .map((indicator) => ({
+      indicator,
+      score: scoreRuleSuggestion(query, indicator),
+    }))
+    .filter((row) => row.score >= 10)
+    .sort((a, b) => b.score - a.score || a.indicator.sortOrder - b.indicator.sortOrder);
+  const top = ranked[0];
+  if (!top) return null;
+  const ties = ranked.filter((row) => row.score === top.score);
+  if (ties.some((row) => !sameSuggestedScoreRule(row.indicator, top.indicator))) {
+    return null;
+  }
+  return ties.reduce(
+    (best, row) =>
+      preferSuggestedScoreRule(row.indicator, best, jabatanId) ? row.indicator : best,
+    top.indicator,
+  );
+}
+
 function ruleIdentity(indicator: KpiScoreIndicator): string {
   const code = indicator.config.code?.trim().toLowerCase();
   return code || indicator.name.trim().toLowerCase();
@@ -106,13 +307,13 @@ function preferDepartmentScoreRule(
   return next.name.length < current.name.length;
 }
 
-/** Satu baris per aturan departemen. Salinan per jabatan tidak diulang. */
+/** Satu baris per nama aturan departemen. Salinan per jabatan tidak diulang. */
 export function uniqueDepartmentScoreRules(
   indicators: KpiScoreIndicator[],
 ): KpiScoreIndicator[] {
   const best = new Map<string, KpiScoreIndicator>();
   for (const indicator of indicators) {
-    const key = `${indicator.kpiFunctionId}|${ruleIdentity(indicator)}`;
+    const key = `${indicator.departmentId}|${indicator.name.trim().toLowerCase()}`;
     const current = best.get(key);
     if (!current || preferDepartmentScoreRule(indicator, current)) {
       best.set(key, indicator);

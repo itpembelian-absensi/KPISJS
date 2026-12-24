@@ -31,7 +31,7 @@ import {
   activityActualValueForIndicator,
   activityInScorePeriod,
   isActivitySourcedIndicator,
-  sameDepartmentScoreRule,
+  suggestScoreRuleFromText,
   uniqueDepartmentScoreRules,
 } from "@/lib/activity-score-metrics";
 import { isMeetingScheduleIndicator } from "@/lib/meeting-score";
@@ -733,6 +733,16 @@ export function DepartmentKpiWorkspace({
   >("daily");
   const [scoreIndicatorId, setScoreIndicatorId] = useState("");
   const [projectScoreIndicatorId, setProjectScoreIndicatorId] = useState("");
+  const [activityTitleDraft, setActivityTitleDraft] = useState("");
+  const [activityDescriptionDraft, setActivityDescriptionDraft] = useState("");
+  const [projectTitleDraft, setProjectTitleDraft] = useState("");
+  const [projectDescriptionDraft, setProjectDescriptionDraft] = useState("");
+  const [activityScoreAuto, setActivityScoreAuto] = useState(false);
+  const [projectScoreAuto, setProjectScoreAuto] = useState(false);
+  const activityScoreManual = useRef(false);
+  const projectScoreManual = useRef(false);
+  const activityDraftKey = useRef("");
+  const projectDraftKey = useRef("");
   const [projectDepartmentId, setProjectDepartmentId] = useState(deptId);
   const [collaboratorStaffIds, setCollaboratorStaffIds] = useState<string[]>(
     [],
@@ -836,6 +846,29 @@ export function DepartmentKpiWorkspace({
         ? (linkedProject.scoreIndicatorId ?? "")
         : (editingActivity?.scoreIndicatorId ?? ""),
     );
+    const activityDeptCode = departments.find((item) => item.id === deptId)?.code;
+    const nextActivityDraftKey = `${deptId}:${editingActivity?.id ?? "new"}`;
+    if (activityDraftKey.current !== nextActivityDraftKey) {
+      activityDraftKey.current = nextActivityDraftKey;
+      setActivityTitleDraft(
+        editingActivity
+          ? activityDeptCode === "IT"
+            ? activityReportTitle(editingActivity.title)
+            : editingActivity.title
+          : "",
+      );
+      setActivityDescriptionDraft(
+        editingActivity
+          ? activityDeptCode === "IT"
+            ? activityRemarkText(editingActivity.description)
+            : editingActivity.description
+          : "",
+      );
+      activityScoreManual.current = Boolean(
+        linkedProject || editingActivity?.scoreIndicatorId,
+      );
+      setActivityScoreAuto(false);
+    }
     setCollaboratorStaffIds(
       linkedProject
         ? (linkedProject.collaboratorStaffIds ?? [])
@@ -851,12 +884,14 @@ export function DepartmentKpiWorkspace({
     setScoreRuleOpen(null);
     setScoreRuleQuery("");
     setRuleView(null);
-  }, [deptId, editingActivity, projects]);
+  }, [deptId, editingActivity, projects, departments]);
 
   const applyActivityProject = useCallback(
     (nextProjectId: string) => {
+      const wasLinked = Boolean(activityProjectId);
       setActivityProjectId(nextProjectId);
       if (!nextProjectId) {
+        if (!wasLinked && !editingActivity?.projectId) return;
         const fallback = editingActivity?.projectId
           ? []
           : (editingActivity?.collaboratorStaffIds ?? []);
@@ -868,6 +903,10 @@ export function DepartmentKpiWorkspace({
             ? ""
             : (editingActivity?.scoreIndicatorId ?? ""),
         );
+        activityScoreManual.current = Boolean(
+          !editingActivity?.projectId && editingActivity?.scoreIndicatorId,
+        );
+        setActivityScoreAuto(false);
         setActivityCompany(
           editingActivity?.projectId
             ? ""
@@ -881,18 +920,38 @@ export function DepartmentKpiWorkspace({
         sameStaffIds(prev, next) ? prev : [...next],
       );
       setScoreIndicatorId(project?.scoreIndicatorId ?? "");
+      activityScoreManual.current = true;
+      setActivityScoreAuto(false);
       setActivityCompany(activityCompanyName(project?.description ?? ""));
     },
-    [editingActivity, projects],
+    [activityProjectId, editingActivity, projects],
   );
 
   useEffect(() => {
     setProjectCollaboratorStaffIds(editingProject?.collaboratorStaffIds ?? []);
     setProjectCollaboratorQuery("");
     setProjectCollaboratorPage(1);
-    setProjectDepartmentId(editingProject?.departmentId || deptId);
+    const nextDepartmentId = editingProject?.departmentId || deptId;
+    setProjectDepartmentId(nextDepartmentId);
     setProjectScoreIndicatorId(editingProject?.scoreIndicatorId ?? "");
-  }, [deptId, editingProject]);
+    const projectDeptCode = departments.find(
+      (item) => item.id === nextDepartmentId,
+    )?.code;
+    const nextProjectDraftKey = `${deptId}:${editingProject?.id ?? "new"}`;
+    if (projectDraftKey.current !== nextProjectDraftKey) {
+      projectDraftKey.current = nextProjectDraftKey;
+      setProjectTitleDraft(editingProject?.title ?? "");
+      setProjectDescriptionDraft(
+        editingProject
+          ? projectDeptCode === "IT"
+            ? activityRemarkText(editingProject.description)
+            : editingProject.description
+          : "",
+      );
+      projectScoreManual.current = Boolean(editingProject?.scoreIndicatorId);
+      setProjectScoreAuto(false);
+    }
+  }, [deptId, editingProject, departments]);
 
   const functions = useMemo(
     () =>
@@ -1006,6 +1065,11 @@ export function DepartmentKpiWorkspace({
   function closeActivityForm() {
     setEditingActivity(null);
     setScoreIndicatorId("");
+    setActivityTitleDraft("");
+    setActivityDescriptionDraft("");
+    activityScoreManual.current = false;
+    setActivityScoreAuto(false);
+    activityDraftKey.current = "";
     setActivityProjectId("");
     setActivityCompany("");
     setCollaboratorStaffIds([]);
@@ -1319,6 +1383,15 @@ export function DepartmentKpiWorkspace({
     scoreRuleOpen === "project"
       ? departments.find((item) => item.id === projectDepartmentId)
       : departments.find((item) => item.id === deptId);
+  const activityScoreRules = uniqueDepartmentScoreRules(departmentScoreRules);
+  const projectScoreRules = uniqueDepartmentScoreRules(
+    scoreIndicators.filter(
+      (indicator) =>
+        indicator.departmentId === projectDepartmentId &&
+        indicator.active &&
+        projectFunctions.some((fn) => fn.id === indicator.kpiFunctionId),
+    ),
+  );
 
   /** Skor: indikator → penilaian manual → absensi / kegiatan */
   const autoScores = useMemo(() => {
@@ -2565,6 +2638,46 @@ export function DepartmentKpiWorkspace({
       : canPickEmployeeName
         ? projectEmployeeOptions[0]?.id || ""
         : "";
+  const activityOwnerJabatanId =
+    staff.find((member) => member.id === (activityOwnerPick || defaultEmployeePick))
+      ?.jabatanId ?? null;
+  const projectOwnerJabatanId =
+    staff.find(
+      (member) => member.id === (projectOwnerPick || defaultProjectEmployeePick),
+    )?.jabatanId ?? null;
+
+  useEffect(() => {
+    if (activityProjectId || activityScoreManual.current) return;
+    const match = suggestScoreRuleFromText(
+      `${activityTitleDraft} ${activityDescriptionDraft}`,
+      activityScoreRules,
+      activityOwnerJabatanId,
+    );
+    setScoreIndicatorId(match?.id ?? "");
+    setActivityScoreAuto(Boolean(match));
+  }, [
+    activityProjectId,
+    activityTitleDraft,
+    activityDescriptionDraft,
+    activityScoreRules,
+    activityOwnerJabatanId,
+  ]);
+
+  useEffect(() => {
+    if (projectScoreManual.current) return;
+    const match = suggestScoreRuleFromText(
+      `${projectTitleDraft} ${projectDescriptionDraft}`,
+      projectScoreRules,
+      projectOwnerJabatanId,
+    );
+    setProjectScoreIndicatorId(match?.id ?? "");
+    setProjectScoreAuto(Boolean(match));
+  }, [
+    projectTitleDraft,
+    projectDescriptionDraft,
+    projectScoreRules,
+    projectOwnerJabatanId,
+  ]);
 
   useEffect(() => {
     setActivityOwnerPick(
@@ -2761,6 +2874,10 @@ export function DepartmentKpiWorkspace({
     setProjectCollaboratorQuery("");
     setProjectCollaboratorPage(1);
     setProjectScoreIndicatorId("");
+    setProjectTitleDraft("");
+    setProjectDescriptionDraft("");
+    projectScoreManual.current = false;
+    setProjectScoreAuto(false);
     const savedDeptId = String(data.project?.departmentId || "");
     if (savedDeptId && savedDeptId !== deptId) {
       setDeptId(savedDeptId);
@@ -3050,6 +3167,10 @@ export function DepartmentKpiWorkspace({
     closeActivityForm();
     clearPendingUploads();
     setScoreIndicatorId("");
+    setActivityTitleDraft("");
+    setActivityDescriptionDraft("");
+    activityScoreManual.current = false;
+    setActivityScoreAuto(false);
     setActivityProjectId("");
     setActivityCompany("");
     setCollaboratorStaffIds([]);
@@ -3692,6 +3813,8 @@ export function DepartmentKpiWorkspace({
                       const next = event.target.value;
                       setProjectDepartmentId(next);
                       setProjectScoreIndicatorId("");
+                      projectScoreManual.current = false;
+                      setProjectScoreAuto(false);
                       const ownerStillValid = staff.some(
                         (member) =>
                           member.id === projectOwnerPick &&
@@ -3731,38 +3854,10 @@ export function DepartmentKpiWorkspace({
                   name="title"
                   required
                   defaultValue={editingProject?.title ?? ""}
+                  onChange={(event) => setProjectTitleDraft(event.target.value)}
                   placeholder="Judul project / rencana kerja"
                   className="w-full rounded-xl border border-line bg-bg-elevated px-3 py-2"
                 />
-                <div className="space-y-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setScoreRuleQuery("");
-                      setScoreRuleOpen("project");
-                    }}
-                    className="flex w-full items-center justify-between gap-3 rounded-xl border border-line bg-bg-elevated px-3 py-2 text-left text-sm hover:border-brand"
-                  >
-                    <span className="font-semibold text-ink">
-                      {projectScoreIndicatorId
-                        ? scoreRuleLabel(projectScoreIndicatorId)
-                        : "Aturan skor KPI (opsional)"}
-                    </span>
-                    <span className="shrink-0 text-xs font-medium text-brand">Pilih</span>
-                  </button>
-                  <p className="text-[11px] text-ink-muted">
-                    Pilih aturan skor KPI departemen yang dipilih.
-                  </p>
-                  {projectScoreIndicatorId ? (
-                    <button
-                      type="button"
-                      onClick={() => setProjectScoreIndicatorId("")}
-                      className="text-xs text-danger hover:underline"
-                    >
-                      Hapus pilihan aturan
-                    </button>
-                  ) : null}
-                </div>
                 {departments.find((item) => item.id === projectDepartmentId)
                   ?.code === "IT" ? (
                   <select
@@ -3798,6 +3893,7 @@ export function DepartmentKpiWorkspace({
                         : editingProject.description
                       : ""
                   }
+                  onChange={(event) => setProjectDescriptionDraft(event.target.value)}
                   placeholder="Deskripsi"
                   className="w-full rounded-xl border border-line bg-bg-elevated px-3 py-2"
                 />
@@ -3836,6 +3932,41 @@ export function DepartmentKpiWorkspace({
                   onPageChange={setProjectCollaboratorPage}
                   onToggle={toggleProjectCollaborator}
                 />
+                <div className="space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setScoreRuleQuery("");
+                      setScoreRuleOpen("project");
+                    }}
+                    className="flex w-full items-center justify-between gap-3 rounded-xl border border-line bg-bg-elevated px-3 py-2 text-left text-sm hover:border-brand"
+                  >
+                    <span className="font-semibold text-ink">
+                      {projectScoreIndicatorId
+                        ? scoreRuleLabel(projectScoreIndicatorId)
+                        : "Aturan skor KPI (opsional)"}
+                    </span>
+                    <span className="shrink-0 text-xs font-medium text-brand">Pilih</span>
+                  </button>
+                  <p className="text-[11px] text-ink-muted">
+                    {projectScoreAuto
+                      ? "Dipilih otomatis dari judul dan deskripsi. Bisa diganti lewat Pilih."
+                      : "Isi judul dan deskripsi agar aturan terpilih sendiri, atau pilih manual."}
+                  </p>
+                  {projectScoreIndicatorId ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        projectScoreManual.current = true;
+                        setProjectScoreAuto(false);
+                        setProjectScoreIndicatorId("");
+                      }}
+                      className="text-xs text-danger hover:underline"
+                    >
+                      Hapus pilihan aturan
+                    </button>
+                  ) : null}
+                </div>
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="submit"
@@ -4389,6 +4520,7 @@ export function DepartmentKpiWorkspace({
                       : editingActivity.title
                     : ""
                 }
+                onChange={(event) => setActivityTitleDraft(event.target.value)}
                 placeholder={
                   currentDept?.code === "IT" ? "Activity" : "Judul kegiatan"
                 }
@@ -4418,62 +4550,6 @@ export function DepartmentKpiWorkspace({
                   ) : null}
                 </div>
               ) : null}
-              <div className="space-y-1">
-                <input type="hidden" name="scoreIndicatorId" value={scoreIndicatorId} />
-                <button
-                  type="button"
-                  disabled={Boolean(activityProjectId)}
-                  onClick={() => {
-                    setScoreRuleQuery("");
-                    setScoreRuleOpen("activity");
-                  }}
-                  className="flex w-full items-center justify-between gap-3 rounded-xl border border-line bg-bg-elevated px-3 py-2 text-left text-sm hover:border-brand disabled:cursor-default disabled:hover:border-line"
-                >
-                  <span className="font-semibold text-ink">
-                    {scoreIndicatorId
-                      ? scoreRuleLabel(scoreIndicatorId)
-                      : activityProjectId
-                        ? "Project ini belum punya aturan skor KPI"
-                        : "Aturan skor KPI (opsional)"}
-                  </span>
-                  {activityProjectId ? null : (
-                    <span className="shrink-0 text-xs font-medium text-brand">Pilih</span>
-                  )}
-                </button>
-                <p className="text-[11px] text-ink-muted">
-                  {activityProjectId
-                    ? "Aturan skor mengikuti project yang dipilih, sesuai pilihan saat project dibuat."
-                    : "Pilih aturan departemen ini. Kegiatan selesai dihitung 100%, berjalan 50%, lalu masuk skor aturan itu."}
-                </p>
-                {scoreIndicatorId && !activityProjectId ? (
-                  <button
-                    type="button"
-                    onClick={() => setScoreIndicatorId("")}
-                    className="text-xs text-danger hover:underline"
-                  >
-                    Hapus pilihan aturan
-                  </button>
-                ) : null}
-              </div>
-              <CollaboratorPicker
-                staff={visibleOtherDeptStaff}
-                departments={allDepartments}
-                selectedIds={collaboratorStaffIds}
-                query={collaboratorQuery}
-                page={collaboratorCurrentPage}
-                locked={Boolean(activityProjectId)}
-                hint={
-                  activityProjectId
-                    ? "Karyawan terlibat mengikuti project yang dipilih, sesuai pilihan saat project dibuat."
-                    : undefined
-                }
-                onQueryChange={(value) => {
-                  setCollaboratorQuery(value);
-                  setCollaboratorPage(1);
-                }}
-                onPageChange={setCollaboratorPage}
-                onToggle={toggleCollaborator}
-              />
               {hasActivityField(currentDept, "description") ? (
                 <textarea
                   name={currentDept?.code === "IT" ? "remark" : "description"}
@@ -4485,6 +4561,7 @@ export function DepartmentKpiWorkspace({
                         : editingActivity.description
                       : ""
                   }
+                  onChange={(event) => setActivityDescriptionDraft(event.target.value)}
                   placeholder={
                     currentDept?.code === "IT"
                       ? "Remark / Deskripsi"
@@ -4536,6 +4613,68 @@ export function DepartmentKpiWorkspace({
                   ) : null}
                 </div>
               ) : null}
+              <CollaboratorPicker
+                staff={visibleOtherDeptStaff}
+                departments={allDepartments}
+                selectedIds={collaboratorStaffIds}
+                query={collaboratorQuery}
+                page={collaboratorCurrentPage}
+                locked={Boolean(activityProjectId)}
+                hint={
+                  activityProjectId
+                    ? "Karyawan terlibat mengikuti project yang dipilih, sesuai pilihan saat project dibuat."
+                    : undefined
+                }
+                onQueryChange={(value) => {
+                  setCollaboratorQuery(value);
+                  setCollaboratorPage(1);
+                }}
+                onPageChange={setCollaboratorPage}
+                onToggle={toggleCollaborator}
+              />
+              <div className="space-y-1">
+                <input type="hidden" name="scoreIndicatorId" value={scoreIndicatorId} />
+                <button
+                  type="button"
+                  disabled={Boolean(activityProjectId)}
+                  onClick={() => {
+                    setScoreRuleQuery("");
+                    setScoreRuleOpen("activity");
+                  }}
+                  className="flex w-full items-center justify-between gap-3 rounded-xl border border-line bg-bg-elevated px-3 py-2 text-left text-sm hover:border-brand disabled:cursor-default disabled:hover:border-line"
+                >
+                  <span className="font-semibold text-ink">
+                    {scoreIndicatorId
+                      ? scoreRuleLabel(scoreIndicatorId)
+                      : activityProjectId
+                        ? "Project ini belum punya aturan skor KPI"
+                        : "Aturan skor KPI (opsional)"}
+                  </span>
+                  {activityProjectId ? null : (
+                    <span className="shrink-0 text-xs font-medium text-brand">Pilih</span>
+                  )}
+                </button>
+                <p className="text-[11px] text-ink-muted">
+                  {activityProjectId
+                    ? "Aturan skor mengikuti project yang dipilih, sesuai pilihan saat project dibuat."
+                    : activityScoreAuto
+                      ? "Dipilih otomatis dari judul dan deskripsi. Bisa diganti lewat Pilih."
+                      : "Isi judul dan deskripsi agar aturan terpilih sendiri, atau pilih manual. Kegiatan selesai dihitung 100%, berjalan 50%."}
+                </p>
+                {scoreIndicatorId && !activityProjectId ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      activityScoreManual.current = true;
+                      setActivityScoreAuto(false);
+                      setScoreIndicatorId("");
+                    }}
+                    className="text-xs text-danger hover:underline"
+                  >
+                    Hapus pilihan aturan
+                  </button>
+                ) : null}
+              </div>
               {hasActivityField(currentDept, "photos") ? (
               <div className="space-y-2 rounded-xl border border-dashed border-brand/40 bg-brand-soft/30 p-3">
                 <p className="text-xs font-medium text-brand-deep">
@@ -6321,7 +6460,9 @@ export function DepartmentKpiWorkspace({
                     scoreIndicators.some(
                       (item) =>
                         item.id === activeScoreRuleId &&
-                        sameDepartmentScoreRule(item, indicator),
+                        item.departmentId === indicator.departmentId &&
+                        item.name.trim().toLowerCase() ===
+                          indicator.name.trim().toLowerCase(),
                     );
                   return (
                     <button
@@ -6329,8 +6470,12 @@ export function DepartmentKpiWorkspace({
                       type="button"
                       onClick={() => {
                         if (scoreRuleOpen === "project") {
+                          projectScoreManual.current = true;
+                          setProjectScoreAuto(false);
                           setProjectScoreIndicatorId(indicator.id);
                         } else {
+                          activityScoreManual.current = true;
+                          setActivityScoreAuto(false);
                           setScoreIndicatorId(indicator.id);
                         }
                         setScoreRuleOpen(null);
